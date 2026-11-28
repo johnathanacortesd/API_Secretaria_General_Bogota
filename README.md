@@ -5,6 +5,23 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.55 — Solo limpieza y detección de duplicados, sin IA ni APIs (2026-11-28)
+
+- La app ya **no clasifica**: **Tono_IA, Subtema_IA, TIPO y GÉNERO salen
+  vacíos** (también en las duplicadas, que se reconocen por «ID duplicada»).
+  La inferencia se hace por fuera, en local. Tema_IA no se exporta.
+- **No se llama a ninguna API** (ni OpenAI, ni Claude, ni Jev) ni se usan
+  modelos PKL. Se quitaron de la interfaz el selector de motor, el criterio
+  de tono, la lista de Temas, el modelo, los ajustes del análisis, la
+  memoria de subtemas y «Retomar tono y subtema de la hoja».
+- Todo lo demás sigue igual: lectura y normalización, regiones, menciones,
+  **duplicados**, Link Nota / Streaming / Link Ext / Web Ext / Audio,
+  **Contexto analizado** (mismas reglas locales por segmentos del cuerpo) y
+  **texto**, formato del boletín (FECHA INFORME, HORA B y orden de columnas,
+  con TIPO y GÉNERO vacíos), filtro de notas ya analizadas (Google Sheets),
+  Prominencia opcional, historial y correo de auditoría.
+
+
 ### v1.54 — Todo subtema sobre Petro = «Entorno Gustavo Petro» (2026-11-25)
 
 - El rótulo de los subtemas sobre Petro (`subtemas_politicos.petro_general`)
