@@ -108,9 +108,11 @@ class TestPreservarColumnasV433(unittest.TestCase):
                               ai_config=_cfg_custom())
         headers, ws, data = _celdas_salida(res["output_data"])
         # Columnas originales en su orden + Prominencia y las columnas fijas
-        # del final (v4.56/v4.57).
+        # del final (v4.56/v4.57). v1.55: Tono_IA y Subtema_IA (vacías) y
+        # Contexto analizado van siempre (solo limpieza, sin IA).
         self.assertEqual(headers, ["ID", "FECHA", "Título",
                                   "Resumen - Aclaracion", "LINK", "WEB",
+                                  "Tono_IA", "Subtema_IA", "Contexto analizado",
                                   "Prominencia", "texto", "Audio", "Link Ext",
                                   "Web Ext"])
         # La data de la primera columna se conserva.

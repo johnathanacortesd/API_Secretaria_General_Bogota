@@ -576,6 +576,25 @@ def quitar_plantillas_del_dossier(rows: List[dict], km: dict) -> set:
     return plantillas
 
 
+def contexto_sin_ia(rows: List[dict], km: dict, brand: str,
+                    aliases: Sequence[str] = (), voceros: Sequence[str] = (),
+                    distrito: bool = False) -> List[dict]:
+    """v1.55 (solo limpieza): «Contexto analizado» con las mismas reglas
+    locales del análisis (segmentos del CuerpoEs con menciones del cliente,
+    sin las plantillas del medio), sin ninguna llamada a una API. Las
+    duplicadas llevan '-'."""
+    from coherencia_texto import expandir_voceros as _expandir
+    det = detector_cliente(brand, aliases, _expandir(list(voceros or [])),
+                           distrito=distrito)
+    plantillas = quitar_plantillas_del_dossier(rows, km)
+    for row in rows:
+        if row.get('is_duplicate'):
+            row['Contexto analizado'] = '-'
+        else:
+            row['Contexto analizado'], _ = contexto_por_segmentos(row, km, det, plantillas)
+    return rows
+
+
 BASE_URL_DEFECTO = "https://api.openai.com/v1"
 # v4.42: gpt-6-luna es el default. gpt-4.1-nano-2025-04-14 se descontinúa
 # en la API de OpenAI el 2026-10-23 (aviso de deprecación).

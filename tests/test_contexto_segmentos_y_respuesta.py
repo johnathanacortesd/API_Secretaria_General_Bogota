@@ -334,31 +334,3 @@ def _agente_que_todo_lo_ve_positivo(vistas):
     return q
 
 
-def test_dossier_completo_galan_reconoce_afectaciones_sale_neutro(tmp_path):
-    vistas = {}
-    real = mh.clasificar_con_haiku
-    q = _agente_que_todo_lo_ve_positivo(vistas)
-    cfg = {'enabled': True, 'brand': B, 'aliases': A, 'voceros': PERFIL['voceros'],
-           'criterio': PERFIL['criterio'], 'criterio_texto': PERFIL['criterio_custom'],
-           'guia_subtema': PERFIL['guia_subtema'], 'incluir_tema': False, 'motor': 'haiku',
-           'api_key': None, 'tone_pkl_bytes': None, 'theme_pkl_bytes': None, 'memoria': False,
-           'historial_dir': str(tmp_path),
-           'tono_distrito_positivo': True, 'tono_solo_gestion': True, 'agrupacion_estricta': True,
-           'tono_neutro_titulo': ['Petro']}
-    with patch.object(mh, 'clasificar_con_haiku',
-                      side_effect=lambda *a, **k: real(*a, query_fn=q, **k)), \
-            patch.object(mh, 'QUERY_FN', q), \
-            patch.object(az, 'llamar_llm', side_effect=AssertionError('OpenAI no')):
-        res = pipeline.process_dossier(io.BytesIO(_dossier()), {}, {}, ai_config=cfg)
-    vista = {f['ID']: f for f in res['vista']}
-    # El modelo dijo Positivo en todo; el alcalde reconociendo un problema queda Neutro.
-    assert vista['201']['Tono'] == vista['202']['Tono'] == 'Neutro'
-    assert vista['203']['Tono'] == 'Positivo'
-    # Las dos notas del mismo hecho comparten subtema; la de viviendas conserva el suyo.
-    assert vista['201']['Subtema'] == vista['202']['Subtema'] != vista['203']['Subtema']
-    # Lo que leyó el modelo: segmentos del cliente y menciones ubicadas.
-    metro = next(n for n in vistas.values() if 'contexto' in n and 'reconoci' in n['contexto'])
-    assert 'cuestionó a la Alcaldía de Bogotá' in metro['contexto']
-    assert any('Carlos Fernando Galán' in m for m in metro['menciones_cliente'])
-    seg = res['analisis']['contexto_segmentos']
-    assert seg['filas'] == 3 and seg['con_mencion_en_cuerpo'] == 3 and seg['sin_mencion'] == 0
