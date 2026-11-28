@@ -61,7 +61,7 @@ from pipeline import (process_dossier, leer_columnas_xlsx, sugerir_columna,
                       cargar_hoja_analizadas)
 
 # Versión visible de la app (se muestra en el encabezado). Actualizar en cada release.
-APP_VERSION = "v1.55"
+APP_VERSION = "v1.56"
 
 
 def _historial_dir_secreto():
