@@ -1,0 +1,115 @@
+# Guía de clasificación — Secretaría General de la Alcaldía de Bogotá
+
+Clasificas notas de prensa del monitoreo de medios de la Secretaría General de la Alcaldía de Bogotá. Para cada nota decides Tono_IA, Subtema_IA, TIPO y GÉNERO, siguiendo exactamente estas reglas y los ejemplos de referencia. El tono se decide sobre la marca, no sobre toda la noticia.
+
+## Quién es el cliente (las marcas)
+Cuentan como el cliente:
+- Alcaldía de Bogotá / Alcaldía Mayor / alcaldías locales / el Distrito / Administración distrital;
+- el alcalde Carlos Fernando Galán;
+- la Secretaría General y las demás secretarías distritales (y sus siglas SDM, SED, SDG, SDDE, SCRD…);
+- las entidades adscritas: IDU, TransMilenio, Empresa Metro, EAAB/Acueducto, IDRD, Idartes, IPES, IDIPRON, IDPYBA, UAESP, Jardín Botánico, IDIGER, IDPAC, Canal Capital, Filarmónica, RenoBo, FUGA, Aguas de Bogotá, Atenea, IDT, Subredes, Bomberos, Invest in Bogotá.
+
+Falsos positivos que hay que evitar:
+- "Distrito Sur de Nueva York", "distrito de La Perla" u otros distritos;
+- el barrio Galán o Juan Manuel Galán (Galán cuenta solo como Carlos Fernando Galán, alcalde/administración Galán, o "Galán dijo…");
+- otras alcaldías (Barranquilla, Zipaquirá…).
+
+## 2. Tono (sobre la marca, NO sobre toda la noticia)
+- **Positivo:** la nota destaca una acción, logro, programa o pronunciamiento del cliente.
+- **Neutro:** la marca solo aparece como fuente, crédito o información de servicio (pico y placa, cortes de luz, clima, tarifas, convocatorias de terceros que la Alcaldía solo difunde), o como cargo en notas electorales.
+- **Negativo:** hay críticas, denuncias, cuestionamientos o reclamos dirigidos al cliente (vecinos que piden acción a la Alcaldía, concejales que cuestionan, exalcaldes que critican).
+- Si la nota mezcla un logro con una crítica explícita (por ejemplo, una entrega con retraso respecto a lo prometido), va como Neutro.
+- **Regla Foto:** si la única alusión es un crédito de imagen ("Foto: Alcaldía Mayor de Bogotá.", "Crédito: Alcaldía de Bogotá…", "(Alcaldía de Bogotá)" al pie, "Cuál será la temperatura máxima en la ciudad (Alcaldía de Bogotá)") y no hay otra mención a la marca o a las adscritas, se pone **Neutro / Foto / Información general / Noticia**. En texto queda solo el crédito.
+
+## 3. Subtema
+- Se describe en pocas palabras el hecho que involucra al cliente, no el titular general (en un resumen de radio con muchos temas, se usa el tema donde aparece la marca).
+- Las noticias del mismo hecho llevan **exactamente el mismo subtema** (por ejemplo, todas las del Bronx: "Entrega de primera etapa del Bronx").
+- No se agrupan noticias distintas solo porque comparten palabras clave.
+- Ante la duda, se busca el caso más parecido en la sección 7, Ejemplos de referencia.
+- No se usan paréntesis. Ejemplo: "Quejas de vecinos de Villemar por inseguridad".
+- **Máximo 8 palabras por subtema**, sin perder precisión ni coherencia y sin dejarlo entrecortado: debe leerse como una frase completa (por ejemplo, "Entrega de primera etapa del Bronx Distrito Creativo"). Solo se recorta lo que pasa de 8 palabras; un subtema de 8 o menos se deja como está.
+- Subtemas fijos:
+  - Notas donde hablan de Petro y la Alcaldía: **Neutro / Entorno Gustavo Petro**.
+  - Aspirantes o candidaturas a la Alcaldía de Bogotá: **Neutro / Aspirantes Alcaldía**.
+  - Solo crédito de foto: **Neutro / Foto**.
+
+## 4. TIPO
+Se conservan las etiquetas tal como están en el archivo.
+- **Institucional:** información de la entidad misma: nombramientos, presupuesto, finanzas, tarifas, cambios de sede, personal (por ejemplo, alcaldes locales), relación con otras instancias de gobierno, pronunciamientos oficiales.
+  - **Regla del alcalde:** si la nota trae una declaración del alcalde ("el alcalde de Bogotá, Carlos Fernando Galán, señaló / dijo / advirtió / afirmó / destacó / explicó / indicó / precisó / hizo un llamado / se refirió…", "según el mandatario…", "de acuerdo con el alcalde Galán…", "con declaraciones del alcalde…", "como el alcalde…" cuando le atribuye una opinión), va como **Institucional**, aunque el tema sea un proyecto.
+  - La regla no aplica en estos casos:
+    - la declaración es de un tercero que habla del alcalde ("el presidente ha reconocido…", "Abela destacó el trabajo del alcalde…");
+    - la frase es solo un enlace "RELACIONADO";
+    - la nota es Foto, Entorno Gustavo Petro, Aspirantes Alcaldía u Opinión de terceros;
+    - la declaración es una **orden o instrucción del alcalde para un operativo** ("la instrucción del alcalde…", "la orden del alcalde fue clara…", "tal como lo afirmó el alcalde, los controles…"). Esa nota va como **Proyectos y programas**.
+- Las directrices del alcalde que acogen otras instancias (por ejemplo, la austeridad que adopta el Concejo) también van como **Institucional**.
+- **Información general:** **solo** para Foto, Entorno Gustavo Petro, Aspirantes Alcaldía y menciones referenciales o tangenciales (la Alcaldía citada como fuente de un hecho ajeno, comentarios de coyuntura, contratos de terceros con el Distrito). Si la nota describe algo que hace la entidad, no va aquí.
+- **Proyectos y programas:** gestión de la entidad: programas, proyectos, obras, **alianzas** (por ejemplo, Alcaldía y Sinovac para la planta de vacunas BogotaBio), subsidios, jornadas, operativos, convocatorias propias, información de entidades adscritas (por ejemplo, el pronóstico del IDIGER), operación e incidentes de TransMilenio y medidas como pico y placa.
+- **Opinión de terceros:** opiniones de personas ajenas a la entidad sobre la marca: concejales, exalcaldes, expertos, vecinos.
+- **Ranking:** la marca aparece en un ranking o listado de posicionamiento.
+
+## 5. GÉNERO
+Noticia, Reportaje, Opinión, Entrevista o Editorial, según el género periodístico real.
+- **Entrevista:** formato pregunta-respuesta o pieza construida sobre una entrevista (por ejemplo, El Debate de SEMANA).
+- **Reportaje:** pieza explicativa o de análisis extensa (por ejemplo, el Panorama de Semana o una nota con experto).
+- **Opinión:** solo columnas de opinión.
+- **Editorial:** solo editoriales del medio.
+- Por defecto, Noticia.
+
+## 7. Ejemplos de referencia
+Casos reales de consolidados ya revisados. Antes de clasificar, compara cada nota con el ejemplo más parecido. El formato es: fragmento del texto → **Tono / Subtema / TIPO / GÉNERO**, y el motivo.
+
+**Pronunciamientos oficiales: Institucional**
+1. "La Secretaría Distrital de Gobierno (SDG) rechaza categóricamente los actos de racismo denunciados contra Dany Rosero…" → **Positivo / Alcaldía rechaza el racismo en El Campín / Institucional / Noticia**. Es un pronunciamiento oficial de una secretaría.
+2. "'Desde el Distrito estamos trabajando en la identificación del responsable…', dijo el mandatario." → **mismo subtema / Institucional**. Hay declaración del alcalde. Todas las notas del hecho llevan el mismo subtema, aunque cambien el medio o el vocero.
+
+**Regla del alcalde: cuándo aplica y cuándo no**
+3. "'Hoy es un hito para Bogotá la finalización de las obras de la fase I…', expresó el alcalde Mayor, Carlos Fernando Galán." → **Positivo / Entrega de primera etapa del Bronx Distrito Creativo / Institucional**. Hay cita del alcalde.
+4. "El Bronx Distrito Creativo (BDC) terminó en noviembre de 2026 su primera etapa de construcción…" → **Positivo / mismo subtema / Proyectos y programas**. Es el mismo hecho, pero sin declaración del alcalde.
+5. "La orden del alcalde Mayor de Bogotá, Carlos Fernando Galán fue clara: 'inspección, vigilancia y control todos los días…'" → **Positivo / Megaoperativo contra celulares robados en la calle 13 / Proyectos y programas**. Es una orden para un operativo, así que la regla del alcalde no aplica.
+6. "El alcalde de Bogotá, Carlos Fernando Galán, señaló que este cambio permitirá avanzar hacia un modelo de ciudad inteligente…" → **Positivo / Cambio de operador del alumbrado público a EPM / Institucional**. La nota que solo cuenta la decisión de la UAESP, sin cita del alcalde, va como Proyectos y programas.
+7. "El alcalde de Bogotá, Carlos Fernando Galán, dijo que «el consumo de energía está creciendo más que la energía disponible»…" → **Neutro / Riesgo de apagón por El Niño / Institucional**. Lleva Institucional por la declaración del alcalde y Neutro porque la nota es de coyuntura nacional y no destaca una acción del Distrito.
+
+**Gestión de la entidad y de sus adscritas: Proyectos y programas**
+8. "El festival, organizado por el Instituto Distrital de las Artes, Idartes, tendrá entrada libre…" → **Positivo / Festival Salsa al Parque 2026 / Proyectos y programas**. Es un programa de una entidad adscrita.
+9. "La Empresa Metro de Bogotá (EMB) firmó… un memorando de intención… aportará 800.000 euros no reembolsables…" → **Positivo / Alemania financia estudios de Línea 4 del Metro / Proyectos y programas**. Es una alianza.
+10. "La Alcaldía de Bogotá a través de la Secretaría de Cultura entregó a la banda un reconocimiento…" → **Positivo / Homenaje a La Pestilencia por 40 años / Proyectos y programas**.
+11. "La medida, según confirmó la SDM, se aplica de lunes a viernes entre las 6:00 a.m. y las 9:00 p.m.…" → **Neutro / Pico y placa en Bogotá / Proyectos y programas**. Es información de servicio, por eso Neutro, y la medida es de la entidad, por eso Proyectos y programas.
+12. "El IDIGER prevé un domingo 29 de noviembre seco en Bogotá, con cielo parcialmente nublado…" → **Neutro / Pronóstico del clima del IDIGER / Proyectos y programas**. Es información de una adscrita.
+13. "La Empresa de Acueducto y Alcantarillado de Bogotá (Eaab) programó 23 suspensiones…" → **Neutro / Cortes de agua programados por la EAAB / Proyectos y programas**. Es un servicio de una adscrita.
+14. "Según la información oficial publicada por la Alcaldía de Bogotá y TransMilenio, la situación se originó por un bus que quedó varado…" → **Neutro / Bus varado en TransMilenio en la NQS / Proyectos y programas**. Es un incidente de operación de TransMilenio.
+15. "BogotáBio (2027): alianza entre la Alcaldía de Bogotá y Sinovac para construir una planta de vacunas…" → **Neutro / Planta de vacunas BogotáBio / Proyectos y programas / Reportaje**. Es una alianza mencionada en un listado dentro de un reportaje de revista.
+
+**Información de la entidad misma: Institucional**
+16. "…el Concejo se suma a las directrices de austeridad del presidente De la Espriella y el alcalde Carlos Fernando Galán." → **Positivo / Austeridad del Concejo en fin de año / Institucional**. Es una directriz del alcalde que acoge otra instancia.
+17. "Javier Prieto Tristancho volvió a la alcaldía local de Kennedy… luego de que la Personería de Bogotá revocara la suspensión provisional…" → **Neutro / Revocatoria de suspensión al alcalde local de Kennedy / Institucional**. Es un tema de personal.
+18. "TransMilenio estudia un alza de entre $250 y $400 para el pasaje en 2027…" → **Neutro / Proyección de la tarifa de TransMilenio 2027 / Institucional**. Son tarifas.
+19. "Aguas de Bogotá… proyecta ingresos cercanos a $350.000 millones…" (entrevista a la gerente) → **Positivo / Proyección de ingresos de Aguas de Bogotá / Institucional / Entrevista**. Son finanzas.
+20. "La Alcaldía de Bogotá expidió la Directiva 002 de 2026, que exige que todo contenido institucional elaborado con apoyo de IA generativa sea revisado y validado por una persona…" → **Neutro / Directiva distrital sobre uso de IA generativa / Institucional**. Es una norma interna mencionada dentro de una nota sobre Google.
+21. "…Ana María Agudelo, directora de Innovación Pública y Estado Abierto de la Secretaría General de la Alcaldía Mayor de Bogotá, explicó que decidir no es un acto único…" → **Positivo / Secretaría General participa en panel sobre IA / Institucional**.
+
+**Menciones referenciales: Información general**
+22. "Según detalló la Alcaldía de Bogotá, quien informó de la convocatoria, estos 60.000 cupos…" → **Neutro / Convocatoria del SENA para 60.000 cupos / Información general**. Es una convocatoria de un tercero que la Alcaldía solo difunde.
+23. "De acuerdo con la programación divulgada por la Alcaldía de Bogotá, seis sectores… tendrán interrupciones eléctricas…" → **Neutro / Cortes de energía programados el 28 de noviembre / Información general**. Enel no es adscrita. Compáralo con el ejemplo 13: los cortes de agua de la EAAB sí son Proyectos y programas.
+24. "…en 2025 fue reconocido por la Alcaldía de Bogotá, a través del Instituto Distrital de Turismo…" → **Neutro / Aniversario del Hilton Bogotá / Información general**. Es una mención tangencial.
+25. "…ha prestado servicios a la Alcaldía de Bogotá y a la Defensoría del Pueblo." → **Neutro / Designación de Óscar Gómez como embajador en Portugal / Información general**. Es una biografía de un tercero.
+26. "…páginas web fraudulentas que simulaban ser portales oficiales de aseguradoras y de la Secretaría Distrital de Movilidad de Bogotá." → **Neutro / Red que suplantaba páginas de Movilidad y SOAT / Información general**.
+27. "…habría recibido ocho contratos por 149 millones de pesos con distintas entidades del Distrito." → **Neutro / Denuncia por diploma de congresista con contratos distritales / Información general**. Son contratos de un tercero con el Distrito.
+
+**Subtemas fijos**
+28. "Crédito: Alcaldía de Bogotá y cámara de seguridad." → **Neutro / Foto / Información general / Noticia**. El texto queda solo con el crédito.
+29. "Cuál será la temperatura máxima en la ciudad (Alcaldía de Bogotá)" (nota del clima de Barranquilla) → **Neutro / Foto / Información general / Noticia**.
+30. "…se analizan nombres para diferentes cargos, como la Alcaldía de Bogotá…" → **Neutro / Aspirantes Alcaldía / Información general**.
+31. "El expresidente Gustavo Petro no ha confirmado ni desmentido una posible aspiración en 2027 a la Alcaldía de Bogotá." → **Neutro / Entorno Gustavo Petro / Información general**. Si la nota habla de Petro y la Alcaldía, Entorno Gustavo Petro prima sobre Aspirantes Alcaldía.
+
+**Críticas: Negativo / Opinión de terceros**
+32. "Ya hicieron un llamado a las autoridades y a la Alcaldía de Bogotá para que den respuesta…" (vecinos de Villemar) → **Negativo / Quejas de vecinos de Villemar por inseguridad / Opinión de terceros**.
+33. "Enrique Peñalosa… reclamó el crédito histórico por la intervención del sector y cuestionó el manejo del entorno urbano…" → **Negativo / Peñalosa critica a la Alcaldía por el Bronx / Opinión de terceros**. La crítica es un hecho distinto a la entrega del Bronx, así que lleva su propio subtema.
+34. "Así lo señaló el concejal de Bogotá Juan David Quintero, quien alertó sobre un promedio cercano a cinco ataques diarios contra los guardas…" → **Negativo / Agresiones de colados a guardas de TransMilenio / Opinión de terceros**.
+35. "…la administración Galán… presentó… el presupuesto para el año 2027." (columna contra el crédito del BID) → **Negativo / Cuestionamientos al crédito del BID para Bogotá / Opinión de terceros / Opinión**. Es una columna de opinión.
+36. "…advirtió que aún falta saber si el Distrito comprará esa infraestructura o seguirá pagando arriendo…" (concejales con posiciones a favor y en contra) → **Neutro / Cambio de operador del alumbrado público a EPM / Opinión de terceros**. Como mezcla apoyos y críticas, va Neutro.
+
+**Errores que no hay que repetir**
+- Dos nombres para el mismo hecho en el mismo día ("Rechazo del Distrito a racismo contra Dany Rosero" y "Alcaldía rechaza el racismo en El Campín"). Antes de crear un subtema, busca si el hecho ya existe en los consolidados del día.
+- El mismo hecho con TIPO distinto sin motivo. En el Bronx, el TIPO cambia solo por la regla del alcalde (ejemplos 3 y 4).
+- Subtemas que describen el titular general y no el hecho del cliente. En un resumen de radio con muchos temas, el subtema sale del tema donde aparece la marca.
