@@ -60,13 +60,14 @@ from pipeline import (process_dossier, leer_columnas_xlsx, sugerir_columna,
                       renombrar_columnas_xlsx, construir_ai_config_custom,
                       LimiteFilasError, ErrorSheetsAnalizadas,
                       cargar_ids_analizados_desde_sheets)
-from clasificador_ia import clasificar_xlsx, MODELO as MODELO_IA
+from clasificador_ia import clasificar_xlsx, llamar_anthropic, MODELO as MODELO_IA
+from resumen_boletin import generar_resumen
 
 # Clasificación opcional con IA (tono y subtema con Claude): cliente de la guía.
 CLIENTE_IA = "secretaria"
 
 # Versión visible de la app (se muestra en el encabezado). Actualizar en cada release.
-APP_VERSION = "v1.59"
+APP_VERSION = "v1.60"
 
 
 def _historial_dir_secreto():
@@ -492,6 +493,22 @@ def _render_clasificacion(resumen, error) -> None:
         st.dataframe(pd.DataFrame(resumen["dudosos"]), hide_index=True, use_container_width=True)
 
 
+def _render_resumen_txt(txt, error) -> None:
+    """Txt de resumen del boletín (consolidado + nuevas), si se generó."""
+    if error:
+        st.warning(f"⚠️ No se pudo generar el txt de resumen. Detalle: {error}")
+        return
+    if not txt:
+        return
+    boletin = {"1pm": "1 p.m.", "6pm": "6 p.m."}.get(txt.get("boletin"), txt.get("boletin") or "")
+    st.markdown("**Resumen del boletín%s** · %d notas (consolidado + nuevas, sin duplicadas)"
+                % (f" de las {boletin}" if boletin else "", txt.get("total", 0)))
+    st.text_area("Resumen", txt["texto"], height=170, label_visibility="collapsed")
+    if txt.get("redaccion") != "modelo":
+        st.caption("Las frases de los hechos usan el nombre del subtema: el modelo no estuvo disponible "
+                   "o su redacción no pasó la verificación de cifras.")
+
+
 _EJECUTOR_SHEETS = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 
 
@@ -546,6 +563,8 @@ def run_cleaning_process(df_file, file_meta=None, ai_config=None, clasificacion=
             # entrega el archivo limpio (sin clasificar) y se avisa.
             st.session_state["clasificacion_resumen"] = None
             st.session_state["clasificacion_error"] = None
+            st.session_state["resumen_txt"] = None
+            st.session_state["resumen_txt_error"] = None
             if clasificacion and clasificacion.get("activar"):
                 def on_progress_ia(pct, msg):
                     on_progress(90 + int(int(pct) * 0.09), msg)
@@ -560,6 +579,19 @@ def run_cleaning_process(df_file, file_meta=None, ai_config=None, clasificacion=
                 except Exception as exc:
                     logger.exception("Fallo en la clasificación con IA")
                     st.session_state["clasificacion_error"] = str(exc)
+                else:
+                    # v1.60: txt de resumen del boletín sobre el consolidado
+                    # subido + las notas nuevas (sin duplicadas). Si falla, el
+                    # xlsx se entrega igual y se avisa.
+                    on_progress(99, "Generando el txt de resumen…")
+                    try:
+                        st.session_state["resumen_txt"] = generar_resumen(
+                            clasificado, clasificacion.get("consolidado"),
+                            llamar=llamar_anthropic(clasificacion["api_key"])
+                            if clasificacion.get("api_key") else None)
+                    except Exception as exc:
+                        logger.exception("Fallo al generar el txt de resumen")
+                        st.session_state["resumen_txt_error"] = str(exc)
             paint(100, "Limpieza completada")
             status_widget.update(label="✓ Limpieza completada con éxito", state="complete")
             time.sleep(0.4)
@@ -819,7 +851,8 @@ def main():
                         type=["xlsx"], key="consolidado_ia",
                         help="Si lo subes, el mismo hecho lleva el mismo subtema que ya tiene en el "
                              "consolidado, las notas que ya están allí conservan su clasificación y "
-                             "se marcan como duplicadas las que repiten Medio y Web Ext.",
+                             "se marcan como duplicadas las que repiten Medio y Web Ext. El txt de resumen "
+                             "se calcula sobre el consolidado más las notas nuevas.",
                     )
 
                     with st.expander("💾 Perfil de cliente (opcional)"):
@@ -1104,7 +1137,20 @@ def main():
                                st.session_state.get("analisis") or {},
                                st.session_state.get("tiempos") or [])
 
-            c1, c2 = st.columns(2)
+            _txt = st.session_state.get("resumen_txt")
+            _render_resumen_txt(_txt, st.session_state.get("resumen_txt_error"))
+
+            if _txt:
+                c1, c_txt, c2 = st.columns(3)
+                c_txt.download_button(
+                    "⬇ Descargar resumen txt",
+                    data=_txt["texto"].encode("utf-8"),
+                    file_name=_txt["nombre"],
+                    mime="text/plain",
+                    use_container_width=True,
+                )
+            else:
+                c1, c2 = st.columns(2)
             c1.download_button(
                 "⬇ Descargar Xlsx Limpio",
                 data=st.session_state.output_data,

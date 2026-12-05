@@ -1122,10 +1122,12 @@ def aplicar_opinion_haiku(rows, brand="", aliases=(), voceros=()) -> int:
         antes = (row.get('GÉNERO'), row.get('TIPO'))
         row['GÉNERO'] = nuevo
         # v1.39: aspirantes / Petro como alcalde conservan TIPO Información general.
-        if nuevo == 'Opinión' and row.get('TIPO') != 'Ranking' \
+        # v4.67: el editorial es la voz del medio, siempre ajena a la entidad:
+        # también va como Opinión de terceros (antes conservaba Institucional).
+        if nuevo in ('Opinión', 'Editorial') and row.get('TIPO') != 'Ranking' \
                 and not row.get('_subtema_politico'):
             autor = _norm_simple(row.get('Autor - Conductor'))
-            if not any(p in autor for p in propios):
+            if nuevo == 'Editorial' or not any(p in autor for p in propios):
                 row['TIPO'] = 'Opinión de terceros'
         if (row.get('GÉNERO'), row.get('TIPO')) != antes:
             cambios += 1
