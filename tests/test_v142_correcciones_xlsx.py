@@ -101,7 +101,11 @@ def test_correcciones_de_la_hoja_por_horario():
         ['6', '', 'X', 'Sin tono', '', 'Metro de Bogotá', '', '', hoy, '1:00 p.m.'],
         ['7', '', 'X', 'Subtema no aplica', 'Neutro', 'No aplica', '', '', hoy, '1:00 p.m.'],
     ]
-    corr = mc.correcciones_de_tabla(cab, filas)
+    # «ahora» fijo al final del día: correcciones_de_tabla limita la fecha de
+    # cada nota a «ahora», y con la hora real la prueba fallaba si corría antes
+    # de la 1:00 p.m. del servidor (en GitHub, UTC: antes de las 8 a.m. de Bogotá).
+    fin_del_dia = datetime.now().strftime('%Y-%m-%dT23:59:59')
+    corr = mc.correcciones_de_tabla(cab, filas, ahora=fin_del_dia)
     assert len(corr) == 1
     assert corr[0]['subtema'] == 'Ampliación de la autopista Norte' and corr[0]['tono'] == 'Positivo'
     assert corr[0]['fecha'].endswith('13:00:00')
