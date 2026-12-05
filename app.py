@@ -66,7 +66,7 @@ from clasificador_ia import clasificar_xlsx, MODELO as MODELO_IA
 CLIENTE_IA = "secretaria"
 
 # Versión visible de la app (se muestra en el encabezado). Actualizar en cada release.
-APP_VERSION = "v1.58"
+APP_VERSION = "v1.59"
 
 
 def _historial_dir_secreto():
