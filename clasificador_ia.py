@@ -57,6 +57,12 @@ CONFIG = {
             "Aspirantes Alcaldía": {"tono": "Neutro", "tipo": "Información general"},
             "Entorno Gustavo Petro": {"tono": "Neutro", "tipo": "Información general"},
         },
+        # Una columna o un editorial es la voz de alguien ajeno a la entidad (el
+        # columnista o el medio): TIPO Opinión de terceros, aunque cite al alcalde.
+        # La regla del alcalde no aplica a la opinión (guía, sección 4). No toca
+        # Ranking ni los subtemas fijos. Caso real 2026-12-05: el editorial de
+        # El Tiempo «Bogotá, por buen camino» salía Institucional.
+        "tipo_por_genero": {"Editorial": "Opinión de terceros", "Opinión": "Opinión de terceros"},
         "con_tipo_genero": True,
     },
     "defensoria": {
@@ -444,6 +450,9 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
                 r["dudoso"], r["motivo"] = True, (r.get("motivo", "") + " TIPO no válido.").strip()
             if r["genero"] not in cfg["generos"]:
                 r["genero"] = "Noticia"
+            tipo_genero = cfg.get("tipo_por_genero", {}).get(r["genero"])
+            if tipo_genero and not fijo and r["tipo"] != "Ranking":
+                r["tipo"] = tipo_genero
 
     # Escritura: solo Tono_IA, Subtema_IA (y TIPO/GÉNERO) e ID duplicada nueva
     for fila, r in resultado.items():
