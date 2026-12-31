@@ -245,8 +245,7 @@ def test_config_con_rutas_de_windows(tmp_path):
     base.mkdir()
     ini = tmp_path / "boletin_config.ini"
     ini.write_text(f"[boletin]\ncarpeta = \"{base}\"\nentrada = C:\\programa\\Análisis\n"
-                   "base_power_bi = Z:\\nuevo\\100%\\Base, boletín.xlsx\nenlace = https://x.co/-a\n"
-                   "[remoto]\nenlace = otro\n",
+                   "base_power_bi = Z:\\nuevo\\100%\\Base, boletín.xlsx\nenlace = https://x.co/-a\n",
                    encoding="utf-8-sig")
     c = B.leer_config(ini)
     assert c["carpeta"] == base and str(c["entrada"]) == "C:\\programa\\Análisis"
