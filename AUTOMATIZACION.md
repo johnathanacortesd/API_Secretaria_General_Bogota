@@ -15,6 +15,18 @@ El script se instala en **tu equipo**, donde está Claude. En el equipo remoto n
 
 La opción 1 es la de la 1 p.m. y la 2 la de las 6 p.m.; la 3 y la 4 siguen el mismo orden. El boletín es el que eliges, no el de la hora del reloj.
 
+## Pedírselo a Claude
+
+En vez de abrir `boletin.bat`, puedes pedírselo a Claude en la aplicación de escritorio. En la pestaña **Code**, abre la carpeta de este repositorio y escribe:
+
+- `/boletin instalar`: prepara tu equipo y te dice qué falta.
+- `/boletin probar`: mira la ventana remota, sin cambiar nada, y dice si puede manejarla.
+- `/boletin 1pm` o `/boletin 6pm`: hace el boletín.
+
+Se detiene dos veces para que apruebes: después de clasificar y antes de publicar. Los envíos los haces tú.
+
+Para que maneje la ventana remota, activa **Computer use** en la configuración de la aplicación y deja la conexión abierta. Pide antes autorización a quien administra ese equipo, porque Claude toma capturas de esa pantalla. Sin eso, `/boletin` hace lo de tu equipo y te va diciendo qué copiar y pegar.
+
 ## Instalar (una sola vez, en tu equipo)
 
 1. Instala **Python 3.13** desde python.org. Las versiones más nuevas no sirven con los paquetes de la app.

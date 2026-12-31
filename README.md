@@ -15,6 +15,8 @@ un xlsx corregido.
   prepara un xlsx con las filas listas para pegar al final de la base, sin
   Duplicadas ni No aplica, y escribe el mensaje del correo y WhatsApp. Si el
   equipo ve la base, puede agregarlas directamente sin cambiar lo demás.
+- **`/boletin`** (`.claude/skills/boletin`): Claude hace todo el recorrido en
+  el equipo del usuario, con dos paradas para aprobar.
   Instalación y uso en `AUTOMATIZACION.md`.
 - La clasificación con IA de la app sigue ahora las reglas de la skill que le
   faltaban: **No aplica / Cont relacionado**, pronunciamiento sin gestión,

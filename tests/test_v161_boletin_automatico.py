@@ -7,6 +7,7 @@ import datetime
 import io
 import json
 import os
+import re
 import zipfile
 
 import openpyxl
@@ -244,7 +245,8 @@ def test_config_con_rutas_de_windows(tmp_path):
     base.mkdir()
     ini = tmp_path / "boletin_config.ini"
     ini.write_text(f"[boletin]\ncarpeta = \"{base}\"\nentrada = C:\\programa\\Análisis\n"
-                   "base_power_bi = Z:\\nuevo\\100%\\Base, boletín.xlsx\nenlace = https://x.co/-a\n",
+                   "base_power_bi = Z:\\nuevo\\100%\\Base, boletín.xlsx\nenlace = https://x.co/-a\n"
+                   "[remoto]\nenlace = otro\n",
                    encoding="utf-8-sig")
     c = B.leer_config(ini)
     assert c["carpeta"] == base and str(c["entrada"]) == "C:\\programa\\Análisis"
@@ -270,6 +272,14 @@ def test_linea_de_comandos_sin_clave(cfg, tmp_path, monkeypatch, capsys):
     salida = capsys.readouterr().out
     assert "corre la skill" in salida and "Dossier limpio" in salida
     assert B.main(["1pm", "--actualizar", "--config", str(ini)]) == 2  # aún no hay consolidado
+
+
+def test_configuracion_de_ejemplo_se_lee(tmp_path):
+    texto = (B.RAIZ / "boletin_config.ejemplo.ini").read_text("utf-8")
+    ini = tmp_path / "boletin_config.ini"
+    ini.write_text(re.sub(r"(?m)^carpeta = .*$", lambda m: f"carpeta = {tmp_path}", texto), encoding="utf-8")
+    c = B.leer_config(ini)
+    assert c["copia_base"] and c["base_power_bi"] is None and c["entrada"] == tmp_path / "entrada"
 
 
 # ---------------------------------------------------------------- descargas del programa
