@@ -1,27 +1,27 @@
-# Boletín de Secretaría en dos pasos
+# Boletín de Secretaría con `boletin.bat`
 
-`boletin.bat` hace lo que hoy haces a mano entre la descarga y el Power BI.
+El script se instala en **tu equipo**, donde está Claude. En el equipo remoto no se instala nada.
 
-**Paso 1, procesar (opciones 1 y 2)**
+| Paso | Dónde | Quién |
+|---|---|---|
+| 1. Generar el xlsx en el programa | Remoto | Tú |
+| 2. Copiarlo a `secretaria bogota\entrada` | Los dos | Tú |
+| 3. Limpiarlo, igual que la app | Tu equipo | **Script**, opción 1 o 2 |
+| 4. Clasificar con la skill | Tu equipo | **Claude**, cuando se lo pides |
+| 5. Preparar las filas de la base y el mensaje | Tu equipo | **Script**, opción 3 o 4 |
+| 6. Copiar ese xlsx al remoto y pegar sus filas al final de la base | Los dos | Tú |
+| 7. Actualizar el Power BI, exportar el PDF y publicar | Remoto | Tú |
+| 8. Enviar el correo y el WhatsApp | Donde lo haces hoy | Tú |
 
-1. Toma el xlsx más reciente de hoy en la carpeta del programa. De esa carpeta solo lee.
-2. Lo limpia, igual que la app.
-3. Con clave de API, lo clasifica y lo agrega al consolidado. Sin clave, deja el dossier limpio en la carpeta del boletín para la skill.
+La opción 1 es la de la 1 p.m. y la 2 la de las 6 p.m.; la 3 y la 4 siguen el mismo orden. El boletín es el que eliges, no el de la hora del reloj.
 
-**Paso 2, pasar a la base (opciones 3 y 4)**
-
-1. Toma el consolidado revisado de ese boletín.
-2. Agrega sus notas al final de la base (el Excel que lee el Power BI), sin Duplicadas ni No aplica.
-3. Escribe el mensaje del correo y WhatsApp, con la fecha, la hora y el enlace.
-
-## Instalar (una sola vez)
-
-Instálalo en un equipo que vea las dos carpetas: la del programa y la de la base del Power BI.
+## Instalar (una sola vez, en tu equipo)
 
 1. Instala **Python 3.13** desde python.org. Las versiones más nuevas no sirven con los paquetes de la app.
 2. Descarga este repositorio en una carpeta fija.
-3. Copia `boletin_config.ejemplo.ini`, ponle el nombre `boletin_config.ini` y revisa las rutas y el enlace.
-4. Crea la carpeta `.streamlit` y dentro el archivo `secrets.toml`, con los mismos valores que ya usa la app:
+3. Copia la base del Power BI del equipo remoto al tuyo, en `secretaria bogota\plantilla`.
+4. Copia `boletin_config.ejemplo.ini`, ponle el nombre `boletin_config.ini` y revisa las rutas y el enlace.
+5. Crea la carpeta `.streamlit` y dentro el archivo `secrets.toml`, con los mismos valores que ya usa la app:
 
    ```toml
    REGIONES_CSV_URL = "..."
@@ -29,31 +29,30 @@ Instálalo en un equipo que vea las dos carpetas: la del programa y la de la bas
    ANTHROPIC_API_KEY = "..."   # opcional: sin ella clasifica la skill
    ```
 
-5. Haz doble clic en `boletin.bat`. La primera vez instala los paquetes.
+6. Haz doble clic en `boletin.bat`. La primera vez instala los paquetes.
 
 `boletin_config.ini` y `secrets.toml` se quedan en tu equipo: git los ignora.
 
-## Usar en cada boletín
+## Pegar las filas
 
-1. Genera el xlsx en el programa.
-2. Abre `boletin.bat` y elige 1 (1 p.m.) o 2 (6 p.m.).
-3. Sin clave de API, corre la skill, como hoy. Con clave, abre la lista de `por revisar` y corrige en el consolidado.
-4. Cierra la base si está abierta en Excel, y elige 3 o 4.
-5. En Power BI: **Actualizar**, exporta el PDF y **Publicar**.
-6. Copia el mensaje que quedó en pantalla y envíalo con el PDF.
+El paso 5 deja un xlsx en la carpeta `para pegar` del boletín. Trae solo las filas nuevas, sin encabezado, sin Duplicadas ni No aplica, y con las columnas en el orden de la base.
 
-El boletín es el que eliges, no el de la hora del reloj. Puedes correr el de la 1 p.m. a la 1:10.
+1. Copia ese archivo al equipo remoto y ábrelo allá. No copies las celdas de un equipo a otro: se pueden dañar las fechas y los enlaces.
+2. Las filas ya vienen seleccionadas: pulsa Ctrl+C.
+3. En la base, quita los filtros si hay alguno puesto.
+4. Párate en la columna A de la primera fila vacía, pega y guarda.
 
-## Cómo cuida la base
+- **No pegues dos veces el mismo boletín.** Si corriges el consolidado y vuelves a preparar las filas, borra primero las de ese boletín en la base.
+- **Tu copia de la base solo se lee.** Cámbiala por una reciente si en la real cambian las columnas, o de vez en cuando, para que detecte notas ya cargadas en otros boletines.
+- **Columnas vacías.** Si una columna que venías llenando queda vacía, el script avisa cuál.
 
-- **Solo agrega filas al final.** El resto del archivo queda igual: otras hojas, formatos, filtros y las notas anteriores. Si las notas están en una tabla de Excel, la tabla se extiende.
-- **Los encabezados de la base mandan.** Cada dato entra por el nombre de su columna: `IMPACTO` es el tono y `TEMA` es el subtema. Si una columna que venías llenando queda vacía, avisa cuál.
-- **No repite.** Si eliges 3 o 4 dos veces, la segunda no agrega nada. Una nota que ya está en otro boletín tampoco se repite.
-- **Correcciones.** Corrige en el consolidado y elige 3 o 4 otra vez. Si ese boletín es el último de la base, se reemplazan sus filas. Si ya hay otras debajo, no las toca y te dice qué notas corregir a mano.
-- **Respaldo.** Antes de cada cambio guarda una copia en `secretaria bogota\respaldo base Power BI`. Conserva las últimas 20.
-- **Ante la duda, se detiene.** Si la base está abierta, si hay algo escrito debajo de la última nota o si no encuentra `ID`, `FECHA INFORME` y `HORA B`, no escribe nada y te dice por qué.
+## Si tu equipo ve la carpeta de la base
 
-- **Otras hojas con fórmulas o tablas dinámicas** solo se recalculan al abrir la base en Excel. Si el Power BI las lee, ábrela, actualízalas y guárdala antes de seguir.
+Pon la ruta real en `base_power_bi` y el script agrega las filas dentro de la base, sin que las pegues. Deja igual el resto del archivo, guarda antes una copia en `secretaria bogota\respaldo base Power BI` y no repite boletines. Si la base está abierta o hay algo escrito debajo de la última nota, no escribe nada y dice por qué. Las otras hojas con fórmulas o tablas dinámicas solo se recalculan al abrirla en Excel.
+
+## Con clave de API
+
+Las opciones 1 y 2 también clasifican, y no hace falta correr la skill. Revisa la lista de `por revisar`, corrige en el consolidado y sigue con la 3 o la 4. La API se paga aparte de la suscripción a Claude.
 
 ## Mostrar solo el boletín actual
 
@@ -103,9 +102,10 @@ Dice en qué porcentaje coincide y deja un Excel con cada diferencia. No cambia 
 
 | Mensaje | Qué hacer |
 |---|---|
-| «No hay descargas de hoy sin procesar» | Genera el xlsx en el programa. Para usar uno de otro día: `boletin.bat 1pm --archivo "C:\ruta\archivo.xlsx"`. |
+| «No hay descargas de hoy sin procesar» | Copia el xlsx a `entrada`. Para usar uno de otro día: `boletin.bat 1pm --archivo "C:\ruta\archivo.xlsx"`. |
 | «Hay otras descargas de hoy sin procesar» | Si también son de este boletín, repite la opción. Si no, ignora el aviso. |
-| «está abierto en Excel, aquí o en otro equipo» | Ciérralo y elige 3 o 4 otra vez. |
-| «No se encuentra» la base o la carpeta | Conecta la unidad o la VPN. |
+| «No hay consolidado» | Falta correr la skill con ese boletín. |
+| «Cierra en Excel…» o «está abierto en Excel» | Ciérralo y elige 3 o 4 otra vez. |
+| «Ya habías preparado las filas» | Si ya las pegaste, borra las de ese boletín en la base antes de pegar. |
 | «El modelo no devolvió N notas» | Elige otra vez 1 o 2: solo se clasifican esas. |
-| Faltó pasar un boletín de otro día | `boletin.bat 6pm --actualizar --fecha 30-12-2026` |
+| Faltó un boletín de otro día | `boletin.bat 6pm --actualizar --fecha 30-12-2026` |

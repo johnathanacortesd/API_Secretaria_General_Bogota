@@ -12,8 +12,9 @@ un xlsx corregido.
   al consolidado del boletín y escribe el txt y la lista de casos por revisar.
   Sin clave de API solo limpia y deja el dossier donde lo busca la skill.
 - **Base del Power BI** (`base_power_bi.py`): con el consolidado revisado,
-  agrega las notas al final del Excel existente, sin Duplicadas ni No aplica y
-  sin cambiar el resto del archivo, y escribe el mensaje del correo y WhatsApp.
+  prepara un xlsx con las filas listas para pegar al final de la base, sin
+  Duplicadas ni No aplica, y escribe el mensaje del correo y WhatsApp. Si el
+  equipo ve la base, puede agregarlas directamente sin cambiar lo demás.
   Instalación y uso en `AUTOMATIZACION.md`.
 - La clasificación con IA de la app sigue ahora las reglas de la skill que le
   faltaban: **No aplica / Cont relacionado**, pronunciamiento sin gestión,

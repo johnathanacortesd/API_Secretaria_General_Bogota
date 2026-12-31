@@ -59,7 +59,7 @@ def cfg(tmp_path):
     base.mkdir()
     return {"carpeta": base, "entrada": tmp_path / "programa" / "Análisis", "excluir_analizadas": True,
             "base_power_bi": tmp_path / "Plantilla" / "Base, boletín SGB diario.xlsx",
-            "enlace": "https://ejemplo.co/informe"}
+            "copia_base": None, "enlace": "https://ejemplo.co/informe"}
 
 
 def _procesar(cfg, nombre="1pm", modelo=None, **kw):
@@ -550,6 +550,69 @@ def test_flujo_con_la_skill_y_mensaje(cfg):
     assert res["mensaje"].read_text("utf-8") == res["texto_mensaje"]
     bol.txt.write_text("Un tono neutro del 90,0 %.", encoding="utf-8")
     assert any("no cuadra" in a for a in _actualizar(cfg, bol)["avisos"])
+
+
+def test_base_en_otro_equipo_deja_filas_para_pegar(cfg, capsys):
+    """La copia de la base es solo plantilla: orden de columnas, formatos e ID ya cargados."""
+    copia = _base(cfg["base_power_bi"])
+    cfg.update(copia_base=copia, base_power_bi=None)
+    antes = copia.read_bytes()
+    bol = _un_boletin(cfg, notas=NOTAS + [(2, "Ya en la base", "Semana", "https://b.co/ya"),
+                                          (106, "Otra nota", "Semana", "https://b.co/f")])
+    res = _actualizar(cfg, bol)
+    assert copia.read_bytes() == antes and "base" not in res
+    p = res["pegar"]
+    assert (p["notas"], p["rango"], p["ruta"].parent.name) == (3, "A1:S3", "para pegar")
+    ws = openpyxl.load_workbook(p["ruta"]).active
+    # sin encabezado, en el orden del consolidado y sin duplicadas, No aplica ni notas ya cargadas
+    ids = [f[0] for f in ws.iter_rows(values_only=True)]
+    assert sorted(ids) == [101, 104, 106]
+    assert ids == [i for i in (f["ID Noticia"] for f in _tabla(bol.consolidado())) if i in ids]
+    fila = dict(zip(CAB_BASE, ws[ids.index(101) + 1]))
+    assert (fila["IMPACTO"].value, fila["TEMA"].value) == ("Positivo", "Entrega de colegio en Bosa")
+    assert (fila["FECHA INFORME"].value, fila["FECHA INFORME"].number_format) == \
+        (datetime.datetime(2026, 12, 31), "dd/mm/yyyy")
+    assert (fila["HORA B"].value, fila["TEMA"].font.name) == ("1:00 p. m.", "Arial")
+    # Link Nota trae solo la palabra «Link»: la dirección sale de Web Ext
+    assert (fila["ENLACE"].value, fila["ENLACE"].hyperlink.target) == ("Link", "https://a.co/colegio#fotos")
+    # un título que empieza por «=» se pega como texto
+    wb, n, rango, _ = A.filas_para_pegar(antes, "b.xlsx", bol.clave, [{"ID Noticia": 9, "Título": "=1+1 \x07"}])
+    assert (n, rango, wb.active["G1"].value, wb.active["G1"].data_type) == (1, "A1:S1", "=1+1 ", "s")
+    assert ws.sheet_view.selection[0].sqref == "A1:S3"
+    assert res["texto_mensaje"] and any("ya estaban en la base" in a and "2" in a for a in res["avisos"])
+    B._informe(res)
+    assert "FILAS PARA PEGAR: 3 (A1:S3)" in capsys.readouterr().out
+    # repetirlo avisa, porque pegar dos veces duplicaría el boletín
+    assert any("borra allá" in a for a in _actualizar(cfg, bol)["avisos"])
+    # a las 6 se avisa si la 1 p.m. se quedó sin preparar
+    seis = _un_boletin(cfg, "6pm", [(302, "Tarde", "Semana", "https://b.co/tarde")], {}, "b.xlsx")
+    assert not any("1 p.m." in a for a in _actualizar(cfg, seis)["avisos"])
+    p["ruta"].unlink()
+    assert any("1 p.m." in a for a in _actualizar(cfg, seis)["avisos"])
+
+
+@pytest.mark.parametrize("caso, mensaje", [("sin_config", "Falta «copia_base»"), ("falta", "Copia ahí una vez"),
+                                           ("otro", "no tiene ninguna hoja"), ("bloqueado", "Cierra en Excel")])
+def test_filas_para_pegar_errores(cfg, monkeypatch, caso, mensaje):
+    copia = _base(cfg["base_power_bi"])
+    cfg.update(copia_base=None if caso == "sin_config" else copia, base_power_bi=None)
+    bol = _un_boletin(cfg)
+    if caso == "falta":
+        copia.unlink()
+    elif caso == "otro":
+        openpyxl.Workbook().save(copia)
+    elif caso == "bloqueado":
+        monkeypatch.setattr(B.os, "replace", lambda a, b: (_ for _ in ()).throw(PermissionError("x")))
+    with pytest.raises(B.ErrorBoletin, match=mensaje):
+        _actualizar(cfg, bol)
+    assert not B.ruta_pegar(bol).exists() and not list(bol.carpeta.glob("Mensaje_*"))
+
+
+def test_carpeta_de_entrada_por_defecto_se_crea(cfg):
+    cfg["entrada"] = cfg["carpeta"] / "entrada"
+    with pytest.raises(B.ErrorBoletin, match="Deja ahí el xlsx"):
+        B.ultima_descarga(cfg, AHORA.date())
+    assert cfg["entrada"].is_dir()
 
 
 def test_mensaje_igual_al_que_se_envia_hoy(tmp_path):

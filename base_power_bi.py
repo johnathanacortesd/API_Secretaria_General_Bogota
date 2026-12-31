@@ -13,9 +13,13 @@ estaba. Las filas nuevas toman el formato de la última nota.
   sus filas son las últimas, se reemplazan; si ya hay otras debajo, solo se
   agregan las notas que falten y se avisa qué cambió.
 - Ante cualquier cosa que no se reconozca, se detiene sin escribir.
+
+Si el equipo no ve la carpeta compartida, `filas_para_pegar` usa una copia de la
+base solo como plantilla y deja las filas en un xlsx aparte, para pegarlas a mano.
 """
 from __future__ import annotations
 
+import copy
 import datetime
 import io
 import posixpath
@@ -154,9 +158,13 @@ class _Base:
 def _valor(nota: dict, columna: str, muestra):
     """Dato de la nota con el tipo que ya usa la columna: Power BI falla con tipos mezclados."""
     v = nota.get(columna)
-    if columna == "Link Nota" and _direccion(muestra):
-        # La columna guarda direcciones, y Link Nota a veces solo trae la palabra «Link».
-        return next((d for d in map(_direccion, map(nota.get, ("Link Nota", "Link Ext", "Web Ext"))) if d), None)
+    if columna == "Link Nota":
+        # Link Nota a veces trae solo la palabra «Link», sin dirección.
+        url = next((d for d in map(_direccion, map(nota.get, ("Link Nota", "Link Ext", "Web Ext"))) if d), None)
+        if _direccion(muestra):
+            return url  # la columna guarda la dirección completa
+        if url and not isinstance(v, Enlace):
+            return Enlace(url if _direccion(v) else v or "Link", url)
     if isinstance(v, Enlace):
         return v.url if _direccion(muestra) or _direccion(v.texto) else v
     if isinstance(v, (datetime.datetime, datetime.date)) and isinstance(muestra, str):
@@ -196,6 +204,16 @@ def _filas_nuevas(base: _Base, k: Clave, notas: List[dict], avisos: List[str]) -
     return filas
 
 
+def _sin_repetidas(base: _Base, k: Clave, notas: List[dict], avisos: List[str]) -> List[dict]:
+    """Quita las notas que ya están en la base en otro boletín."""
+    otras = {id_texto(f[base.i_id]) for _, f in base.filas if base.clave(f) != k}
+    repetidas = [id_texto(n["ID Noticia"]) for n in notas if id_texto(n["ID Noticia"]) in otras]
+    if repetidas:
+        avisos.append(f"{len(repetidas)} notas ya estaban en la base en otro boletín y no se repitieron: "
+                      + _lista(repetidas))
+    return [n for n in notas if id_texto(n["ID Noticia"]) not in otras]
+
+
 def _clasificacion(base: _Base, fila: list) -> tuple:
     return tuple(_norm(fila[j]) for j, h in enumerate(base.norm)
                  if EQUIVALENTES.get(h, h) in ("Tono_IA", "Subtema_IA", "tono ia", "subtema ia", "tipo", "genero"))
@@ -218,13 +236,7 @@ def agregar(datos: bytes, nombre: str, k: Clave, notas: List[dict], ids_consolid
                         f"(fila {hoja.ultima_con_contenido()}). Bórralas")
 
     previas = [(num, f) for num, f in base.filas if base.clave(f) == k]
-    otras = {id_texto(f[base.i_id]) for _, f in base.filas if base.clave(f) != k}
-    repetidas = [n for n in notas if id_texto(n["ID Noticia"]) in otras]
-    if repetidas:
-        avisos.append(f"{len(repetidas)} notas ya estaban en la base en otro boletín y no se repitieron: "
-                      + _lista(id_texto(n["ID Noticia"]) for n in repetidas))
-        notas = [n for n in notas if id_texto(n["ID Noticia"]) not in otras]
-    nuevas = _filas_nuevas(base, k, notas, avisos)
+    nuevas = _filas_nuevas(base, k, _sin_repetidas(base, k, notas, avisos), avisos)
 
     antes = {id_texto(f[base.i_id]): _clasificacion(base, f) for _, f in previas}
     despues = {id_texto(f[base.i_id]): _clasificacion(base, f) for f in nuevas}
@@ -263,6 +275,53 @@ def agregar(datos: bytes, nombre: str, k: Clave, notas: List[dict], ids_consolid
     if comprobado.ids() != esperado or comprobado.encabezado != base.encabezado:
         raise ErrorBase(f"la copia de {nombre} no pasó la comprobación: no coinciden las notas")
     return Resultado(nuevo, len(faltan), reemplazadas, avisos)
+
+
+def filas_para_pegar(datos: bytes, nombre: str, k: Clave, notas: List[dict]) -> tuple:
+    """(libro con las filas del boletín, cuántas son, rango, avisos).
+
+    `datos` es una copia de la base: da el orden de las columnas, el formato de la última
+    nota y los ID ya cargados. El libro no lleva encabezado y se abre con las filas
+    seleccionadas: copiar y pegar en la primera fila vacía de la base."""
+    base, avisos = _Base(datos, nombre), []
+    filas = _filas_nuevas(base, k, _sin_repetidas(base, k, notas, avisos), avisos)
+    wb = openpyxl.Workbook()
+    wb.epoch = base.epoca
+    ws = wb.active
+    ws.title = "Pegar al final de la base"
+    if not filas:
+        return wb, 0, "", avisos
+    modelo = {}
+    if base.filas:
+        origen = openpyxl.load_workbook(io.BytesIO(datos), read_only=True)
+        hoja = origen[base.hoja]
+        hoja.reset_dimensions()
+        ultima = base.filas[-1][0]
+        modelo = {c.column: c for c in next(hoja.iter_rows(min_row=ultima, max_row=ultima), ())
+                  if getattr(c, "has_style", False)}
+    tiempo = (datetime.datetime, datetime.date, datetime.time)
+    for i, fila in enumerate(filas, start=1):
+        for j, v in enumerate(fila, start=1):
+            c = ws.cell(i, j)
+            texto = v.texto if isinstance(v, Enlace) else v
+            c.value = ILLEGAL_CHARACTERS_RE.sub("", texto)[:32767] if isinstance(texto, str) else texto
+            if isinstance(texto, str):
+                c.data_type = "s"  # un título que empieza por «=» no es una fórmula
+            m = modelo.get(j)
+            formato = c.number_format
+            if m is not None:
+                c.font, c.fill, c.border = copy.copy(m.font), copy.copy(m.fill), copy.copy(m.border)
+                c.alignment = copy.copy(m.alignment)
+                if not isinstance(texto, tiempo) or isinstance(m.value, tiempo):
+                    formato = m.number_format
+            if isinstance(texto, tiempo) and formato in ("General", "yyyy-mm-dd", "yyyy-mm-dd h:mm:ss"):
+                formato = "h:mm AM/PM" if isinstance(texto, datetime.time) else "dd/mm/yyyy"
+            c.number_format = formato
+            if isinstance(v, Enlace):
+                c.hyperlink = v.url
+    rango = f"A1:{get_column_letter(len(base.encabezado))}{len(filas)}"
+    ws.sheet_view.selection[0].activeCell, ws.sheet_view.selection[0].sqref = "A1", rango
+    return wb, len(filas), rango, avisos
 
 
 def claves(ruta: Path) -> set:

@@ -6,7 +6,7 @@ Dos pasos, con la revisión en el medio:
   procesar   último xlsx del programa -> limpieza (la misma de la app)
                                       -> clasificación con IA (si hay clave de API)
                                       -> consolidado del boletín, txt y casos por revisar
-  actualizar consolidado revisado     -> filas al final de la base del Power BI,
+  actualizar consolidado revisado     -> filas para el final de la base del Power BI,
                                          sin Duplicadas ni No aplica
                                       -> mensaje para el correo y WhatsApp
 
@@ -88,6 +88,7 @@ def leer_config(ruta: Path) -> dict:
         "carpeta": base,
         "entrada": carpeta("entrada", base / "entrada"),
         "base_power_bi": carpeta("base_power_bi"),
+        "copia_base": carpeta("copia_base"),
         "enlace": (d.get("enlace") or "").strip(),
         "excluir_analizadas": (d.get("excluir_analizadas") or "si").strip().lower() not in ("no", "false", "0"),
     }
@@ -358,21 +359,53 @@ def notas_power_bi(bol: Boletin, avisos: list) -> tuple:
     return notas, todos
 
 
+def _notas_de(bol: Boletin, avisos: list) -> tuple:
+    notas, todos = notas_power_bi(bol, avisos)
+    if not notas:
+        raise ErrorBoletin(f"El consolidado {bol.nombre} del {bol.fecha:%d-%m-%Y} no tiene notas para el Power BI. "
+                           "¿Ya lo clasificó la skill?")
+    return notas, todos
+
+
+def ruta_pegar(bol: Boletin) -> Path:
+    # En su propia carpeta, para que la skill no lo tome por un dossier pendiente.
+    return bol.carpeta / "para pegar" / f"Pegar_{bol.sufijo}.xlsx"
+
+
+def preparar_filas(cfg: dict, bol: Boletin, avisos: list) -> dict:
+    """La base está en otro equipo: deja sus filas nuevas en un xlsx para pegarlas allá."""
+    copia, destino = cfg["copia_base"], ruta_pegar(bol)
+    if not copia.exists():
+        raise ErrorBoletin(f"No se encuentra {copia}. Copia ahí una vez la base del Power BI: "
+                           "de ella se toman el orden de las columnas y los formatos.")
+    notas, _ = _notas_de(bol, avisos)
+    ya = destino.exists()
+    try:
+        wb, n, rango, nuevos = base_bi.filas_para_pegar(copia.read_bytes(), copia.name, bol.clave, notas)
+        avisos += nuevos
+        if not n:
+            raise ErrorBoletin(f"Todas las notas de este boletín ya están en {copia.name}, en otro boletín.")
+        guardar(wb, destino)
+    except base_bi.ErrorBase as exc:
+        raise ErrorBoletin(f"No se pudieron preparar las filas: {exc}.") from exc
+    except PermissionError as exc:
+        raise ErrorBoletin(f"Cierra en Excel {destino.name} y {copia.name}, y repite.") from exc
+    if ya:
+        avisos.append("Ya habías preparado las filas de este boletín. Si ya las pegaste en la base, "
+                      "borra allá las de este boletín antes de pegar estas.")
+    return {"ruta": destino, "notas": n, "rango": rango}
+
+
 def actualizar_base(cfg: dict, bol: Boletin, avisos: list, ahora: datetime.datetime) -> dict:
     """Agrega el boletín al final del Excel que lee el Power BI, con copia de respaldo antes."""
     ruta = cfg["base_power_bi"]
-    if ruta is None:
-        raise ErrorBoletin("Falta «base_power_bi» en boletin_config.ini: la ruta del Excel que lee el Power BI.")
     if not ruta.exists():
         raise ErrorBoletin(f"No se encuentra {ruta}. Revisa que la unidad esté conectada.")
     abierto = (f"{ruta.name} está abierto en Excel, aquí o en otro equipo, o no tienes permiso para escribir en "
                "esa carpeta. Ciérralo y repite. No se cambió nada.")
     if ruta.with_name("~$" + ruta.name).exists():
         raise ErrorBoletin(abierto)
-    notas, todos = notas_power_bi(bol, avisos)
-    if not notas:
-        raise ErrorBoletin(f"El consolidado {bol.nombre} del {bol.fecha:%d-%m-%Y} no tiene notas para el Power BI. "
-                           "¿Ya lo clasificó la skill?")
+    notas, todos = _notas_de(bol, avisos)
     antes = ruta.stat()
     try:
         datos = ruta.read_bytes()
@@ -488,6 +521,8 @@ class Registro:
 def ultima_descarga(cfg: dict, hoy: datetime.date) -> tuple:
     """(el xlsx más reciente de hoy sin procesar, los demás de hoy sin procesar)."""
     carpeta = cfg["entrada"]
+    if carpeta == cfg["carpeta"] / "entrada":
+        carpeta.mkdir(exist_ok=True)
     if not carpeta.is_dir():
         raise ErrorBoletin(f"No se encuentra la carpeta de descargas {carpeta}. ¿Es el equipo correcto?")
     registro = Registro(cfg)
@@ -500,7 +535,7 @@ def ultima_descarga(cfg: dict, hoy: datetime.date) -> tuple:
     if not nuevos:
         ultimo = f" El último es {todos[0].name}, del {dia(todos[0]):%d-%m-%Y}." if todos else ""
         raise ErrorBoletin(f"No hay descargas de hoy sin procesar en {carpeta}.{ultimo} "
-                           "Genera el xlsx en el programa y repite.")
+                           "Deja ahí el xlsx del programa y repite.")
     return nuevos[0], nuevos[1:]
 
 
@@ -632,13 +667,18 @@ def actualizar(cfg: dict, bol: Boletin, llamar: Optional[Callable] = None,
     if bol.consolidado() is None:
         raise ErrorBoletin(f"No hay consolidado en {bol.carpeta}. Primero hay que clasificar el boletín.")
     res["consolidado"] = bol.consolidado()
-    res["base"] = actualizar_base(cfg, bol, avisos, ahora)
     otro = Boletin(cfg["carpeta"], bol.fecha, "1pm")
-    if bol.nombre == "6pm" and otro.consolidado():
-        # Aviso útil a las 6: el boletín de la 1 p.m. se quedó sin llevar a la base.
-        base = base_bi.claves(cfg["base_power_bi"])
-        if otro.clave not in base:
-            avisos.append("El boletín de la 1 p.m. de este día tiene consolidado, pero no está en la base.")
+    falta = bol.nombre == "6pm" and otro.consolidado() is not None  # ¿la 1 p.m. se quedó sin pasar?
+    if cfg["base_power_bi"]:
+        res["base"] = actualizar_base(cfg, bol, avisos, ahora)
+        falta = falta and otro.clave not in base_bi.claves(cfg["base_power_bi"])
+    elif cfg["copia_base"]:
+        res["pegar"] = preparar_filas(cfg, bol, avisos)
+        falta = falta and not ruta_pegar(otro).exists()
+    else:
+        raise ErrorBoletin("Falta «copia_base» en boletin_config.ini: la ruta de tu copia de la base del Power BI.")
+    if falta:
+        avisos.append("El boletín de la 1 p.m. de este día tiene consolidado, pero no se ha pasado a la base.")
     res["txt"] = escribir_txt(bol.consolidado(), bol, llamar, avisos)
     if not cfg["enlace"]:
         avisos.append("Falta «enlace» en boletin_config.ini: el mensaje sale sin el enlace del informe.")
@@ -709,13 +749,18 @@ def _informe(res: dict) -> None:
         print(f"\nPOR REVISAR ({res['dudosas']} dudosas, {res['no_aplica']} no aplica): {res['revisar']}")
         print("Corrige en el consolidado y guárdalo.")
     if "agregadas" in res and res.get("consolidado"):
-        print("\nCuando esté revisado, elige la opción de actualizar para llevarlo al Power BI.")
+        print("\nCuando esté revisado, elige la opción 3 o 4 para llevarlo al Power BI.")
     for p in res["limpios"]:
         print(f"Dossier limpio: {p}")
     if res["limpios"]:
-        print("Falta clasificar: corre la skill de Secretaría y después la opción de actualizar.")
+        print("Falta clasificar: corre la skill de Secretaría y después elige la opción 3 o 4.")
     for a in res["avisos"]:
         print(f"AVISO: {a}")
+    if res.get("pegar"):
+        p = res["pegar"]
+        print(f"\nFILAS PARA PEGAR: {p['notas']} ({p['rango']}): {p['ruta']}")
+        print("Copia ese archivo al equipo de la base y ábrelo allá. Pulsa Ctrl+C (las filas ya vienen "
+              "seleccionadas), pégalas en la columna A de la primera fila vacía de la base y guárdala.")
     if res.get("mensaje"):
         print("\nFalta en Power BI: Actualizar, exportar el PDF y Publicar (reemplazar el que ya existe).")
         print(f"Mensaje para el correo y WhatsApp ({res['mensaje']}):\n\n{res['texto_mensaje']}")
@@ -725,7 +770,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Boletín de Secretaría General en un solo paso.")
     ap.add_argument("boletin", nargs="?", choices=BOLETINES)
     ap.add_argument("--sin-ia", action="store_true", help="solo limpia; la clasificación la hace la skill")
-    ap.add_argument("--actualizar", action="store_true", help="lleva el consolidado a la base del Power BI y prepara el mensaje")
+    ap.add_argument("--actualizar", action="store_true", help="prepara las filas para la base del Power BI y el mensaje")
     ap.add_argument("--fecha", help="con --actualizar: día del boletín, DD-MM-AAAA (por defecto, hoy)")
     ap.add_argument("--archivo", nargs="+", type=Path, help="xlsx a procesar, en vez de la última descarga")
     ap.add_argument("--comparar", type=Path, metavar="REVISADO", help="mide la IA contra un consolidado revisado")
