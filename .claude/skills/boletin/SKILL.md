@@ -33,16 +33,18 @@ Todo corre en el equipo del usuario, en la carpeta de este repositorio. Las ruta
 
 Comprueba si puedes manejar la ventana remota, **solo mirando**:
 
-1. Pregunta al usuario si quien administra el equipo remoto autorizó que Claude lo maneje: las capturas de esa pantalla salen de ese equipo. Sin autorización, no sigas; usa el modo manual de abajo.
+1. Si `[remoto]` no dice `autorizado = si`, pregunta al usuario si quien administra el equipo remoto autorizó que Claude lo maneje: las capturas de esa pantalla salen de ese equipo. Si dice que sí, escríbelo en `boletin_config.ini`. Sin autorización, no sigas; queda el modo manual.
 2. Pide acceso solo a la aplicación de la conexión remota y toma una captura.
 3. Di qué ves: la carpeta de descargas, el xlsx más reciente con su fecha y hora, y si la base y el informe están a la vista. No hagas clic en nada que cambie algo.
-4. Si la aplicación solo se puede ver y no manejar (pasa cuando la conexión se abre en un navegador), dilo: queda el modo manual.
+4. Si la aplicación se puede ver y manejar, escribe `probada = si` en `[remoto]`. Si solo se puede ver (pasa cuando la conexión se abre en un navegador), escribe `probada = no` y dilo: queda el modo manual.
 
 ## 1pm | 6pm
 
+Donde dice «con la ventana remota», hazlo solo si `[remoto]` tiene `autorizado = si` y `probada = si`. En los demás casos usa el **modo manual**: dile al usuario qué copiar y pegar, y espera.
+
 ### A. Traer la descarga
 Mira la carpeta `entrada` de `[boletin]`; si no está escrita, es `carpeta\entrada`. Si ya hay un xlsx de hoy que no se ha usado, sigue. Si no:
-- **Con la ventana remota autorizada:** en la carpeta `descargas` de `[remoto]`, ordena por fecha, comprueba que el más reciente sea de hoy, cópialo y pégalo en `entrada`.
+- **Con la ventana remota:** en la carpeta `descargas` de `[remoto]`, ordena por fecha, comprueba que el más reciente sea de hoy, cópialo y pégalo en `entrada`.
 - **Modo manual:** pide al usuario que lo copie ahí.
 
 ### B. Limpiar
@@ -59,7 +61,7 @@ Ejecuta `./boletin.bat 1pm --actualizar` (o `6pm`). Muestra los avisos. Anota cu
 Si avisa que las filas ya se habían preparado, pregunta si ya se pegaron antes de seguir.
 
 ### E. Pegar en la base
-Si el resultado dice que las notas ya se agregaron a la base, pasa a F. **Modo manual:** explica dónde está el archivo y cómo pegarlo, y espera. Con la ventana remota autorizada:
+Si el resultado dice que las notas ya se agregaron a la base, pasa a F. **Modo manual:** explica dónde está el archivo y cómo pegarlo, y espera. **Con la ventana remota:**
 1. Copia al equipo remoto el archivo de `para pegar`, junto a la base, y ábrelo allá. No copies celdas entre equipos.
 2. Abre la base. Comprueba que no esté en solo lectura, que no tenga filtros puestos y que este boletín (FECHA INFORME y HORA B) no esté ya al final.
 3. En el archivo de filas, comprueba la selección y copia. En la base, párate en la columna A de la primera fila vacía y pega.
@@ -67,7 +69,7 @@ Si el resultado dice que las notas ya se agregaron a la base, pasa a F. **Modo m
 5. Si algo no cuadra, deshaz con Ctrl+Z, no guardes y detente. Si cuadra, guarda y cierra.
 
 ### F. Power BI
-**Modo manual:** pide al usuario que pulse Actualizar y exporte el PDF. Con la ventana remota autorizada:
+**Modo manual:** pide al usuario que pulse Actualizar y exporte el PDF. **Con la ventana remota:**
 1. Abre el informe `power_bi` de `[remoto]` y pulsa **Actualizar**. Espera a que termine sin errores.
 2. Comprueba que muestre la fecha y la hora de este boletín. Exporta el PDF.
 
@@ -75,7 +77,7 @@ Si el resultado dice que las notas ya se agregaron a la base, pasa a F. **Modo m
 Pide al usuario que revise el PDF. Publicar cambia lo que ve todo el que tenga el enlace: hazlo solo cuando lo apruebe.
 
 ### G. Publicar y dejar listo el envío
-1. **Publicar**, en la misma área de trabajo de siempre, y **Reemplazar** el informe que ya existe. Si no aparece la opción de reemplazar, cancela y detente: con otro nombre, el enlace seguiría mostrando el anterior.
+1. **Publicar** (en modo manual, lo hace el usuario), en la misma área de trabajo de siempre, y **Reemplazar** el informe que ya existe. Si no aparece la opción de reemplazar, cancela y detente: con otro nombre, el enlace seguiría mostrando el anterior.
 2. Pide al usuario que abra el enlace en una ventana de incógnito y compruebe la fecha y la hora. Puede tardar cerca de una hora en cambiar.
 3. Muestra el texto de `Mensaje_*.txt`. Si el usuario lo pide y el correo está a la vista, deja un **borrador** con el PDF y ese texto. El envío lo hace el usuario.
 
