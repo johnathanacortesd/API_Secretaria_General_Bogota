@@ -16,8 +16,10 @@ dossier que se acaba de clasificar, sin contar duplicadas:
   con la clasificación del consolidado.
 - Solo cuentan las notas del boletín de las nuevas (HORA B más frecuente):
   el txt de las 6 p.m. no incluye las de la 1 p.m.
-- Subtema principal: el de más notas; si hay empate, el de mayor CPE. Los
-  dos hechos siguientes, con el mismo criterio.
+- Subtema principal: el de más notas DEL TONO que se reporta (si el tono es
+  positivo, no se explica con un caso de solo notas neutras); si hay empate,
+  el de mayor CPE. Los dos hechos siguientes: los de más notas de todo el
+  boletín, sin importar el tono.
 - Las cifras (porcentaje, conteos) salen siempre del cálculo; el modelo, si
   hay, solo redacta las frases de los hechos, y si una frase trae una cifra
   que no está en el texto de las notas, se descarta y se usa el subtema.
@@ -124,12 +126,15 @@ def estadisticas(notas: List[dict]) -> dict:
     tono, n_tono = max(tonos.items(), key=lambda kv: (kv[1], kv[0] == "Positivo"))
     subtemas = OrderedDict()
     for f in notas:
-        s = subtemas.setdefault(f["subtema"], {"n": 0, "cpe": 0.0, "textos": []})
+        s = subtemas.setdefault(f["subtema"], {"n": 0, "cpe": 0.0, "textos": [], "tonos": Counter()})
         s["n"] += 1
+        s["tonos"][f["tono"].capitalize()] += 1
         s["cpe"] += f["cpe"]
         if f["texto"] and len(s["textos"]) < 3:
             s["textos"].append(f["texto"][:600])
     orden = sorted(subtemas.items(), key=lambda kv: (-kv[1]["n"], -kv[1]["cpe"]))
+    principal = max(orden, key=lambda kv: (kv[1]["tonos"][tono], kv[1]["cpe"]))
+    orden = [principal] + [kv for kv in orden if kv is not principal]
     return {"total": total, "tonos": dict(tonos), "tono": tono,
             "pct": round(100.0 * n_tono / total, 1), "ranking": orden}
 

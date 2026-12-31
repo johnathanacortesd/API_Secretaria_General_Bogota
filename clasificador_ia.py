@@ -42,13 +42,16 @@ MAX_PALABRAS = 8
 TAM_LOTE = 12
 MAX_RESUMEN = 2500
 MAX_TEXTO = 1600
+NO_APLICA = "No aplica"
+SUBTEMA_NO_APLICA = "Cont relacionado"
+SIN_CONTAR = ("Duplicada", NO_APLICA)  # no cuentan en tonos ni en los subtemas del día
 
 GUIA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guia_clasificacion.md")
 
 CONFIG = {
     "secretaria": {
         "nombre": "Secretaría General de la Alcaldía de Bogotá",
-        "tonos": ["Positivo", "Neutro", "Negativo"],
+        "tonos": ["Positivo", "Neutro", "Negativo", "No aplica"],
         "tipos": ["Institucional", "Proyectos y programas", "Información general",
                   "Opinión de terceros", "Ranking"],
         "generos": ["Noticia", "Reportaje", "Opinión", "Entrevista", "Editorial"],
@@ -56,6 +59,9 @@ CONFIG = {
             "Foto": {"tono": "Neutro", "tipo": "Información general", "genero": "Noticia"},
             "Aspirantes Alcaldía": {"tono": "Neutro", "tipo": "Información general"},
             "Entorno Gustavo Petro": {"tono": "Neutro", "tipo": "Información general"},
+            # Nota sin ninguna relación con el cliente (guía, «No aplica»). No
+            # cuenta para el txt ni va al Excel del Power BI.
+            "Cont relacionado": {"tono": "No aplica", "tipo": "-", "genero": "-"},
         },
         # Una columna o un editorial es la voz de alguien ajeno a la entidad (el
         # columnista o el medio): TIPO Opinión de terceros, aunque cite al alcalde.
@@ -63,6 +69,9 @@ CONFIG = {
         # Ranking ni los subtemas fijos. Caso real 2026-12-05: el editorial de
         # El Tiempo «Bogotá, por buen camino» salía Institucional.
         "tipo_por_genero": {"Editorial": "Opinión de terceros", "Opinión": "Opinión de terceros"},
+        # v1.61 (regla de la skill): una columna de opinión va como Opinión de
+        # terceros aunque sea Foto, Entorno Gustavo Petro o Aspirantes Alcaldía.
+        "genero_sobre_fijos": ["Opinión"],
         "con_tipo_genero": True,
     },
     "defensoria": {
@@ -153,7 +162,7 @@ def leer_consolidado(xlsx_bytes: Optional[bytes]) -> dict:
         url = _norm_url(g(r, "Web Ext"))
         if url:
             vacio["web"].setdefault((_limpio(g(r, "Medio")).lower(), url), str(idn))
-        if sub and sub != "-" and tono != "Duplicada":
+        if sub and sub != "-" and tono not in SIN_CONTAR:
             info = vacio["subtemas"].setdefault(sub, {"n": 0, "tono": Counter(), "tipo": Counter(),
                                                       "ejemplo": _limpio(g(r, "Título"))[:140]})
             info["n"] += 1
@@ -319,7 +328,7 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
     resultado = {}       # fila -> dict(tono, subtema, tipo, genero, dudoso, motivo, origen)
     resumen = {"filas": 0, "clasificadas_ia": 0, "del_consolidado": 0, "duplicadas_archivo": 0,
                "duplicadas_consolidado": 0, "subtemas_nuevos": [], "unificados": [],
-               "dudosos": [], "tonos": {}, "acortados": 0}
+               "dudosos": [], "no_aplica": [], "tonos": {}, "acortados": 0}
 
     vistos_web = dict(cons["web"])
     pendientes = []
@@ -355,6 +364,7 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
             "texto": _limpio(_valor(ws, fila, cols, "texto"))[:MAX_TEXTO],
             "resumen": _limpio(_valor(ws, fila, cols, "Resumen - Aclaracion"))[:MAX_RESUMEN],
             "cpe": _valor(ws, fila, cols, "CPE"),
+            "recortado": len(_limpio(_valor(ws, fila, cols, "Resumen - Aclaracion"))) > MAX_RESUMEN,
         })
 
     tool = _herramienta_clasificar(cfg)
@@ -363,7 +373,7 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
     for n, i in enumerate(range(0, len(pendientes), tam_lote), start=1):
         lote = pendientes[i:i + tam_lote]
         avisar(int(5 + 80 * (n - 1) / total_lotes), f"Clasificando con IA: lote {n} de {total_lotes}…")
-        notas = [{k: v for k, v in p.items() if k not in ("fila", "cpe")} for p in lote]
+        notas = [{k: v for k, v in p.items() if k not in ("fila", "cpe", "recortado")} for p in lote]
         user = ("# Subtemas que ya existen hoy\n" + _lista_subtemas(conocidos, cfg["con_tipo_genero"])
                 + "\n\n# Notas a clasificar\n" + json.dumps(notas, ensure_ascii=False, indent=1))
         salida = llamar(system, user, tool)
@@ -381,6 +391,12 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
                  "motivo": _limpio(x.get("motivo")), "origen": "ia"}
             resultado[p["fila"]] = r
             resumen["clasificadas_ia"] += 1
+            if r["tono"] == NO_APLICA or sub == SUBTEMA_NO_APLICA:
+                # Los dos valores van siempre juntos y no son un subtema del día.
+                r["tono"], r["subtema"] = NO_APLICA, SUBTEMA_NO_APLICA
+                if p["recortado"]:
+                    r["motivo"] += f" Ojo: el modelo solo leyó los primeros {MAX_RESUMEN} caracteres del resumen."
+                continue
             if sub and sub not in conocidos:
                 nuevos.setdefault(sub, {"n": 0, "tono": Counter(), "tipo": Counter(), "ejemplo": p["titulo"][:140]})
             if sub:
@@ -404,7 +420,7 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
         mapa = {}
         for c in salida.get("cambios") or []:
             de, a = limpiar_subtema(c.get("de", "")), limpiar_subtema(c.get("a", ""))
-            if de in nuevos and a in validos and de != a:
+            if de in nuevos and a in validos and de != a and de not in cfg["fijos"]:
                 mapa[de] = a
         for r in resultado.values():
             if r.get("subtema") in mapa:
@@ -440,9 +456,14 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
         if r.get("origen") != "ia":
             continue
         fijo = cfg["fijos"].get(r["subtema"])
+        genero_modelo = r["genero"]
         if fijo:
             for k, v in fijo.items():
                 r[k] = v
+        if r["tono"] == NO_APLICA:
+            continue
+        if fijo and genero_modelo in cfg.get("genero_sobre_fijos", ()):
+            r["genero"], fijo = genero_modelo, None
         if r["tono"] not in cfg["tonos"]:
             r["dudoso"], r["motivo"] = True, (r.get("motivo", "") + " Tono no válido.").strip()
         if cfg["con_tipo_genero"]:
@@ -463,14 +484,18 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
             ws.cell(fila, cols["GÉNERO"]).value = r.get("genero") or None
         if r.get("origen") == "dup_web" and "ID duplicada" in cols:
             ws.cell(fila, cols["ID duplicada"]).value = _a_numero(r["id_original"])
-        if r.get("dudoso"):
+        if r.get("origen") == "ia" and r.get("tono") == NO_APLICA:
+            resumen["no_aplica"].append({
+                "Fila": fila, "ID Noticia": _valor(ws, fila, cols, "ID Noticia"),
+                "Título": _limpio(_valor(ws, fila, cols, "Título"))[:120], "Motivo": r.get("motivo", "")})
+        elif r.get("dudoso"):
             resumen["dudosos"].append({
                 "Fila": fila, "ID Noticia": _valor(ws, fila, cols, "ID Noticia"),
                 "Título": _limpio(_valor(ws, fila, cols, "Título"))[:120],
                 "Tono": r.get("tono"), "Subtema": r.get("subtema"), "Motivo": r.get("motivo", "")})
 
     resumen["tonos"] = dict(Counter(r["tono"] for r in resultado.values()
-                                    if r.get("tono") and r["tono"] != "Duplicada"))
+                                    if r.get("tono") and r["tono"] not in SIN_CONTAR))
     resumen["subtemas_nuevos"] = list(nuevos)
     out = io.BytesIO()
     wb.save(out)

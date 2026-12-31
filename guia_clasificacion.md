@@ -15,11 +15,40 @@ Falsos positivos que hay que evitar:
 - otras alcaldías (Barranquilla, Zipaquirá…).
 
 ## 2. Tono (sobre la marca, NO sobre toda la noticia)
-- **Positivo:** la nota destaca una acción, logro, programa o pronunciamiento del cliente.
-- **Neutro:** la marca solo aparece como fuente, crédito o información de servicio (pico y placa, cortes de luz, clima, tarifas, convocatorias de terceros que la Alcaldía solo difunde), o como cargo en notas electorales.
+- **Positivo:** la nota destaca una acción, logro o programa del cliente, o un pronunciamiento con el que fija una posición o anuncia una medida (por ejemplo, el ejemplo 1). Un pronunciamiento sin nada más es Neutro (ver la regla siguiente a Neutro).
+  - También es Positivo cuando la nota muestra a la entidad **prestando un servicio, un beneficio, una atención o un acompañamiento** a la ciudadanía, **aunque la mención sea breve y la nota trate de otro tema**. Ejemplos: "la Alcaldía de Bogotá cuenta con una recarga mensual de pasajes de TransMilenio" dentro de una nota del Sisbén; colombianos liberados que "recibieron atención y acompañamiento de… la Alcaldía de Bogotá"; Bomberos que atendieron una emergencia; subsidios, ayudas, jornadas gratuitas o atención a víctimas, migrantes o poblaciones vulnerables.
+  - En esos casos el TIPO no es Información general: la nota describe algo que hace la entidad, así que va como Proyectos y programas, salvo que otra regla del TIPO diga otra cosa.
+  - **Campaña propia de una entidad: Positivo.** Si la nota difunde una campaña de una secretaría o de una entidad adscrita (por ejemplo, la campaña de seguridad vial de la Secretaría de Movilidad), va como **Positivo / Proyectos y programas**, aunque el contenido sean recomendaciones o llamados a la ciudadanía (ejemplo 43).
+  - Antes de dejar una nota como Neutro, se verifica que la entidad aparezca solo como fuente, crédito o dato de servicio, y no haciendo algo por alguien.
+- **Neutro:** la marca solo aparece como fuente, crédito o información de servicio (pico y placa, cortes de luz, clima, tarifas, convocatorias de terceros que la Alcaldía solo difunde), o como cargo en notas electorales. La diferencia con Positivo es si la entidad actúa: "según la Alcaldía, los uniformados rescataron al niño" es Neutro, porque la Alcaldía solo informa; "la Alcaldía acompañó a las familias" es Positivo.
+- **Pronunciamiento sin gestión: Neutro.** Si el alcalde o una entidad solo lamenta, expresa preocupación, da cifras o advierte sobre un hecho, y su intervención no trae gestión ni acciones para mitigar el daño, la nota va como **Neutro**. El TIPO no cambia: si hay declaración del alcalde, sigue como Institucional.
+  - Una mención breve a que Bomberos controló el fuego no la vuelve Positiva si lo que pesa es el pronunciamiento o un hecho ajeno (ejemplos 39 y 40).
+  - Va como Positivo cuando el eje de la nota es la atención de la entidad: el titular o el desarrollo cuentan cómo Bomberos atendió o controló la emergencia (ejemplo 41).
+  - Las notas con el mismo texto o el mismo caso llevan el mismo tono, aunque cambie el medio.
 - **Negativo:** hay críticas, denuncias, cuestionamientos o reclamos dirigidos al cliente (vecinos que piden acción a la Alcaldía, concejales que cuestionan, exalcaldes que critican).
-- Si la nota mezcla un logro con una crítica explícita (por ejemplo, una entrega con retraso respecto a lo prometido), va como Neutro.
+- Si la nota mezcla un logro con una crítica explícita, el tono lo decide **lo que predomina**. Si pesa más lo positivo (la entrega, la apertura, el logro) y la crítica o la admisión de pendientes es un matiz secundario, va como **Positivo**. Ejemplo: una nota sobre la apertura de los nuevos tramos de TransMilenio por la avenida 68 en la que Galán reconoce que faltan obras va como Positivo. Si la crítica o el retraso es el eje de la nota, va como Negativo. Cuando los dos pesan parecido, va como Neutro.
+- **Crítica con defensa de la Alcaldía: Neutro.** Si la nota trae una crítica, alerta o cuestionamiento y también recoge la respuesta o defensa de la Alcaldía o de la entidad, va como **Neutro**, no como Negativo (ejemplo 42).
 - **Regla Foto:** si la única alusión es un crédito de imagen ("Foto: Alcaldía Mayor de Bogotá.", "Crédito: Alcaldía de Bogotá…", "(Alcaldía de Bogotá)" al pie, "Cuál será la temperatura máxima en la ciudad (Alcaldía de Bogotá)") y no hay otra mención a la marca o a las adscritas, se pone **Neutro / Foto / Información general / Noticia**. En texto queda solo el crédito.
+
+### Notas sin relación con el cliente: No aplica
+Se marcan Tono_IA = **No aplica**, Subtema_IA = **Cont relacionado**, TIPO = **-** y GÉNERO = **-**. Es una excepción muy medida: solo aplica si la nota no tiene nada que ver con **ninguno** de estos:
+- la Secretaría General, la Alcaldía de Bogotá, el Distrito o las alcaldías locales;
+- el alcalde Carlos Fernando Galán o la administración Galán;
+- el Concejo de Bogotá y sus concejales;
+- las demás secretarías distritales y las entidades adscritas de «Quién es el cliente», con sus siglas, servicios y obras (TransMilenio, Metro, Acueducto, pico y placa…).
+
+Antes de marcarla se leen el Título y el Resumen - Aclaracion **completos** y se comprueba que se cumple una de estas condiciones:
+- no aparece ninguno de ellos;
+- aparecen únicamente en titulares o enlaces a otras noticias ("RELACIONADO", "Le puede interesar", "Lea también", listas de titulares);
+- la única coincidencia es un falso positivo de «Quién es el cliente» (otro distrito, otro Galán, otra alcaldía).
+
+No se usa en estos casos:
+- cualquier mención dentro del contenido de la nota, aunque sea de paso: sigue como **Neutro / Información general** o como corresponda;
+- una nota que solo menciona al Concejo de Bogotá o a sus concejales: sí tiene relación y se clasifica con las reglas de siempre;
+- Foto, Entorno Gustavo Petro y Aspirantes Alcaldía: siguen con su subtema fijo;
+- la duda: se clasifica normal y se marca dudoso=true.
+
+En estas notas, el motivo dice qué se buscó y por qué no tiene relación, para que una persona lo confirme.
 
 ## 3. Subtema
 - Se describe en pocas palabras el hecho que involucra al cliente, no el titular general (en un resumen de radio con muchos temas, se usa el tema donde aparece la marca).
@@ -53,7 +82,7 @@ Se conservan las etiquetas tal como están en el archivo.
 Noticia, Reportaje, Opinión, Entrevista o Editorial, según el género periodístico real.
 - **Entrevista:** formato pregunta-respuesta o pieza construida sobre una entrevista (por ejemplo, El Debate de SEMANA).
 - **Reportaje:** pieza explicativa o de análisis extensa (por ejemplo, el Panorama de Semana o una nota con experto).
-- **Opinión:** solo columnas de opinión.
+- **Opinión:** solo columnas de opinión. Toda nota con GÉNERO Opinión lleva TIPO **Opinión de terceros**, aunque sea Foto, Entorno Gustavo Petro o Aspirantes Alcaldía. La única excepción es una columna escrita por el alcalde Carlos Fernando Galán o por una secretaría de la Alcaldía de Bogotá. Si la columna es de uno de ellos, marca dudoso=true para que una persona confirme el TIPO.
 - **Editorial:** solo editoriales del medio.
 - Por defecto, Noticia.
 
@@ -98,7 +127,7 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 25. "…ha prestado servicios a la Alcaldía de Bogotá y a la Defensoría del Pueblo." → **Neutro / Designación de Óscar Gómez como embajador en Portugal / Información general**. Es una biografía de un tercero.
 26. "…páginas web fraudulentas que simulaban ser portales oficiales de aseguradoras y de la Secretaría Distrital de Movilidad de Bogotá." → **Neutro / Red que suplantaba páginas de Movilidad y SOAT / Información general**.
 27. "…habría recibido ocho contratos por 149 millones de pesos con distintas entidades del Distrito." → **Neutro / Denuncia por diploma de congresista con contratos distritales / Información general**. Son contratos de un tercero con el Distrito.
-27a. "En él se ve a Mamdani hablando con otros alcaldes del mundo, entre ellos Carlos Fernando Galán (1977), para pedir consejos sobre diseño urbano." (columna de La República sobre otro tema) → **Neutro / Galán aconseja a Nueva York sobre espacio público / Información general**. Es una mención de paso: aunque el hecho sea positivo en otras notas, aquí el alcalde solo aparece nombrado y no hay declaración suya.
+27a. "En él se ve a Mamdani hablando con otros alcaldes del mundo, entre ellos Carlos Fernando Galán (1977), para pedir consejos sobre diseño urbano." (columna de La República sobre otro tema) → **Neutro / Galán aconseja a Nueva York sobre espacio público / Opinión de terceros / Opinión**. Es una columna, por eso Opinión de terceros, y una mención de paso, por eso Neutro: aunque el hecho sea positivo en otras notas, aquí el alcalde solo aparece nombrado y no hay declaración suya.
 
 **Subtemas fijos**
 28. "Crédito: Alcaldía de Bogotá y cámara de seguridad." → **Neutro / Foto / Información general / Noticia**. El texto queda solo con el crédito.
@@ -114,6 +143,15 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 36. "…advirtió que aún falta saber si el Distrito comprará esa infraestructura o seguirá pagando arriendo…" (concejales con posiciones a favor y en contra) → **Neutro / Cambio de operador del alumbrado público a EPM / Opinión de terceros**. Como mezcla apoyos y críticas, va Neutro.
 37. "Pero sigue siendo alto el número de delitos que se comenten, como lo reconoció el alcalde Carlos Fernando Galán…" (editorial de El Tiempo «Bogotá, por buen camino») → **Positivo / Encuesta Bogotá Cómo Vamos y percepción ciudadana / Opinión de terceros / Editorial**. Un editorial o una columna es la opinión del medio o del columnista: va como Opinión de terceros aunque cite al alcalde. La regla del alcalde no aplica a la opinión.
 38. "…la empresa habría comercializado energía de la hidroeléctrica de Betania a un precio superior a sus costos… Por su parte, el alcalde de Bogotá, Carlos Fernando Galán, pidió a la ciudadanía reducir el consumo de electricidad…" (concejala denuncia el alza de la tarifa) → **Neutro / Concejala denuncia alza de tarifa de energía / Institucional**. La crítica va contra Enel, no contra el cliente: el tono se decide sobre la marca, y la marca solo aparece con el llamado del alcalde a ahorrar energía. No es Negativo ni Opinión de terceros.
+
+**Pronunciamientos sin gestión y críticas con defensa: Neutro**
+39. "Frente a la situación, el alcalde mayor de Bogotá, Carlos Fernando Galán, se pronunció y manifestó su preocupación por la recurrencia de estos hechos." (nota sobre el incendio de Sopó) → **Neutro / Atención de incendios forestales en Bogotá / Institucional**. El alcalde solo lamenta el hecho; no hay gestión ni acciones.
+40. "El alcalde Carlos Fernando Galán se refirió a la situación: … y advirtió que más del 90 % de estas emergencias son provocadas." → **Neutro / mismo subtema / Institucional**. Aunque la nota mencione que Bomberos controló el incendio, la intervención del alcalde no trae acciones para mitigar el daño.
+41. "…el Cuerpo Oficial de Bomberos Bogotá ha atendido y controlado tres emergencias por incendios forestales…" (titular: Bomberos de Bogotá controlaron incendios forestales) → **Positivo / mismo subtema / Institucional**. El eje es la atención de la entidad y además hay declaración del alcalde.
+42. "La Contraloría ha advertido posibles incumplimientos en los plazos y cronogramas, mientras la Alcaldía de Bogotá sostiene que la ejecución se mantiene prácticamente dentro de lo establecido." → **Neutro / Alertas de la Contraloría por el Metro / Opinión de terceros**. La nota incluye la defensa de la Alcaldía.
+
+**Campañas propias de una entidad: Positivo**
+43. "…la Alcaldía Mayor de Bogotá y la Secretaría Distrital de Movilidad (SDM) reiteran su llamado bajo la campaña 'No Somos Una Cifra: evitar muertes en las vías es una responsabilidad compartida…'" → **Positivo / Campaña de seguridad vial No Somos Una Cifra / Proyectos y programas**. Es una campaña de la Secretaría de Movilidad, aunque la nota se centre en recomendaciones.
 
 **Errores que no hay que repetir**
 - Dos nombres para el mismo hecho en el mismo día ("Rechazo del Distrito a racismo contra Dany Rosero" y "Alcaldía rechaza el racismo en El Campín"). Antes de crear un subtema, busca si el hecho ya existe en los consolidados del día.

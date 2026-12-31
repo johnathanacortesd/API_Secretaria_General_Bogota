@@ -1,0 +1,694 @@
+# -*- coding: utf-8 -*-
+"""Boletín de Secretaría General sin abrir la app: un solo comando.
+
+Toma los xlsx descargados del programa de monitoreo y deja listo el boletín:
+
+    entrada/*.xlsx  ->  limpieza (la misma de la app)
+                    ->  clasificación con IA (si hay ANTHROPIC_API_KEY)
+                    ->  consolidado del boletín (DD-MM-AAAA/1pm o 6pm)
+                    ->  Excel del Power BI, sin Duplicadas ni No aplica
+                    ->  txt de resumen y lista de casos por revisar
+
+Uso:
+    python boletin_automatico.py 1pm                 procesa lo que haya en entrada
+    python boletin_automatico.py 6pm --sin-ia        solo limpia; clasifica la skill
+    python boletin_automatico.py 1pm --actualizar    rehace Excel y txt tras corregir
+                                                     el consolidado a mano
+    python boletin_automatico.py --comparar revisado.xlsx
+                                                     mide la IA contra un día ya revisado
+
+Las carpetas y los nombres son los de la skill «revision-dossier-alcaldia-bogota»,
+para poder pasar de una a otra. Nunca se reordena ni se corrige una fila que ya
+esté en el consolidado: solo se agregan filas al final.
+La configuración está explicada en AUTOMATIZACION.md.
+"""
+from __future__ import annotations
+
+import argparse
+import configparser
+import copy
+import datetime
+import io
+import logging
+import os
+import re
+import shutil
+import sys
+import tempfile
+from collections import OrderedDict
+from pathlib import Path
+from typing import Callable, List, Optional
+
+import openpyxl
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
+
+import resumen_boletin as resumen
+from clasificador_ia import NO_APLICA, clasificar_xlsx, llamar_anthropic
+
+RAIZ = Path(__file__).resolve().parent
+CLIENTE_IA = "secretaria"
+PERFIL = "secretaria_general_de_la_alcaldia_de_bogota"
+BOLETINES = ("1pm", "6pm")
+CLASIFICACION = ("Tono_IA", "Subtema_IA", "TIPO", "GÉNERO")
+# Marca de los Excel del Power BI hechos por este script: un archivo que ya
+# existía y no la tiene es del usuario, y no se sobrescribe.
+AUTOR = "boletin_automatico"
+
+
+class ErrorBoletin(Exception):
+    """Problema que el usuario puede resolver; se muestra sin traza."""
+
+
+# ----------------------------------------------------------------------
+# Configuración
+# ----------------------------------------------------------------------
+def leer_config(ruta: Path) -> dict:
+    if not ruta.exists():
+        raise ErrorBoletin(
+            f"Falta el archivo de configuración {ruta}. Copia boletin_config.ejemplo.ini, "
+            "ponle el nombre boletin_config.ini y escribe la ruta de tu carpeta.")
+    ini = configparser.ConfigParser(interpolation=None)
+    try:
+        ini.read_string(ruta.read_text(encoding="utf-8-sig"))
+    except (configparser.Error, UnicodeDecodeError) as exc:
+        raise ErrorBoletin(f"No se pudo leer {ruta.name}: {exc}") from exc
+    d = dict(ini["boletin"]) if ini.has_section("boletin") else {}
+
+    def carpeta(clave, defecto=None):
+        v = (d.get(clave) or "").strip().strip('"')
+        return Path(v).expanduser() if v else defecto
+
+    base = carpeta("carpeta")
+    if base is None:
+        raise ErrorBoletin(f"En {ruta.name} falta «carpeta»: la ruta de «secretaria bogota».")
+    if not base.is_dir():
+        raise ErrorBoletin(f"No existe la carpeta {base} (clave «carpeta» de {ruta.name}).")
+    return {
+        "carpeta": base,
+        "entrada": carpeta("entrada", base / "entrada"),
+        "patron": (d.get("patron") or "*.xlsx").strip(),
+        "excel_power_bi": carpeta("excel_power_bi", base / "Power BI" / "Base_PowerBI_Secretaria.xlsx"),
+        "excluir_analizadas": (d.get("excluir_analizadas") or "si").strip().lower() not in ("no", "false", "0"),
+    }
+
+
+def leer_secretos() -> dict:
+    """Los mismos secrets de la app: .streamlit/secrets.toml o variables de entorno."""
+    datos = {}
+    ruta = RAIZ / ".streamlit" / "secrets.toml"
+    if ruta.exists():
+        import tomllib
+        try:
+            datos = tomllib.loads(ruta.read_text(encoding="utf-8-sig"))
+        except tomllib.TOMLDecodeError as exc:
+            raise ErrorBoletin(f"El archivo {ruta} tiene un error de formato: {exc}") from exc
+    return {k: (os.environ.get(k) or datos.get(k) or "").strip()
+            for k in ("REGIONES_CSV_URL", "INTERNET_CSV_URL", "ANTHROPIC_API_KEY")}
+
+
+def leer_mapa(url: str, nombre: str) -> dict:
+    """Mapa medio -> región/nombre desde Google Sheets (igual que la app)."""
+    import pandas as pd
+    if not url:
+        raise ErrorBoletin(f"Falta {nombre} en .streamlit/secrets.toml (es el mismo valor de los secrets de la app).")
+    try:
+        df = pd.read_csv(url, header=None, dtype=str).dropna(how="all")
+    except Exception as exc:
+        raise ErrorBoletin(f"No se pudo leer {nombre} desde Google Sheets: {exc}") from exc
+    claves = df.iloc[:, 0].astype(str).str.lower().str.strip()
+    return {k: v for k, v in zip(claves, df.iloc[:, 1]) if k not in ("nan", "")}
+
+
+def config_limpieza(ids_analizados=None) -> dict:
+    """La misma configuración que arma la app con el perfil del cliente."""
+    from perfil_cliente import cargar_perfil
+    p = cargar_perfil(PERFIL)
+    claves = ("brand", "aliases", "voceros", "clasificar_tipo_genero", "tono_distrito_positivo",
+              "formato_boletin", "hora_boletin_corte_manana", "hora_boletin_corte_tarde",
+              "hora_boletin_manana", "hora_boletin_tarde")
+    cfg = {k: p[k] for k in claves}
+    cfg.update(enabled=False, incluir_tema=False, incluir_prominencia=False, correcciones_sheets=False,
+               excluir_analizados=ids_analizados is not None, ids_analizados=ids_analizados)
+    return cfg
+
+
+def ahora_bogota() -> datetime.datetime:
+    from pipeline import _zona_bogota
+    return datetime.datetime.now(_zona_bogota()).replace(tzinfo=None)
+
+
+# ----------------------------------------------------------------------
+# Excel: leer, copiar filas y guardar
+# ----------------------------------------------------------------------
+def _columnas(ws) -> "OrderedDict[str, int]":
+    return OrderedDict((str(c.value).strip(), c.column) for c in ws[1] if c.value is not None)
+
+
+def _id(v) -> str:
+    """ID como texto, sin «.0», para comparar entre archivos."""
+    s = "" if v is None else str(v).strip()
+    return s[:-2] if re.fullmatch(r"\d+\.0", s) else s
+
+
+def _texto(ws, fila, cols, nombre) -> str:
+    v = ws.cell(fila, cols[nombre]).value if nombre in cols else None
+    return "" if v is None else str(v).strip()
+
+
+def _filas_con_id(ws, cols) -> List[int]:
+    return [f for f in range(2, ws.max_row + 1) if _id(ws.cell(f, cols["ID Noticia"]).value)]
+
+
+def _abrir(origen, nombre="el archivo"):
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(origen) if isinstance(origen, bytes) else origen)
+    except PermissionError as exc:
+        raise ErrorBoletin(f"No se puede leer {nombre}: ciérralo en Excel y vuelve a intentar.") from exc
+    ws = wb.worksheets[0]
+    cols = _columnas(ws)
+    if "ID Noticia" not in cols:
+        raise ErrorBoletin(f"{nombre} no tiene la columna «ID Noticia».")
+    return wb, ws, cols
+
+
+def _copiar_celda(src, dst) -> None:
+    dst.value = src.value
+    if isinstance(src.value, str):
+        dst.data_type = src.data_type  # un título que empieza por «=» no es una fórmula
+    if src.has_style:
+        dst.font, dst.fill, dst.border = copy.copy(src.font), copy.copy(src.fill), copy.copy(src.border)
+        dst.alignment, dst.number_format = copy.copy(src.alignment), src.number_format
+    if src.hyperlink is not None:
+        h = src.hyperlink
+        # Excel guarda aparte lo que va después de «#»: se copian las dos partes.
+        dst.hyperlink = Hyperlink(ref=dst.coordinate, target=h.target, location=h.location, tooltip=h.tooltip)
+
+
+def libro_nuevo(ws_modelo):
+    """Libro con la misma hoja, encabezado y anchos que `ws_modelo`, sin filas."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = ws_modelo.title
+    for c in ws_modelo[1]:
+        _copiar_celda(c, ws.cell(1, c.column))
+    # openpyxl junta en un solo registro las columnas vecinas del mismo ancho.
+    for dim in ws_modelo.column_dimensions.values():
+        if dim.width and dim.min and dim.max:
+            for i in range(dim.min, min(dim.max, ws_modelo.max_column) + 1):
+                ws.column_dimensions[get_column_letter(i)].width = dim.width
+    ws.freeze_panes = ws_modelo.freeze_panes
+    return wb, ws
+
+
+def copiar_filas(ws_src, filas, ws_dst) -> dict:
+    """Copia filas (valores, estilos e hipervínculos) al final de `ws_dst`, por nombre
+    de columna. Devuelve {ID: fila en destino}."""
+    c_src, c_dst = _columnas(ws_src), _columnas(ws_dst)
+    con_id = _filas_con_id(ws_dst, c_dst)
+    destino = (con_id[-1] if con_id else 1) + 1
+    donde = {}
+    for f in filas:
+        for nombre, col in c_src.items():
+            if nombre in c_dst:
+                _copiar_celda(ws_src.cell(f, col), ws_dst.cell(destino, c_dst[nombre]))
+        donde[_id(ws_src.cell(f, c_src["ID Noticia"]).value)] = destino
+        destino += 1
+    return donde
+
+
+def guardar(contenido, ruta: Path) -> None:
+    """Guarda sin dejar nunca un archivo a medias. PermissionError si está abierto en Excel."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=ruta.parent, prefix="~tmp_", suffix=ruta.suffix)
+    os.close(fd)
+    try:
+        if hasattr(contenido, "save"):
+            contenido.save(tmp)
+        elif isinstance(contenido, bytes):
+            Path(tmp).write_bytes(contenido)
+        else:
+            Path(tmp).write_text(contenido, encoding="utf-8")
+        os.replace(tmp, ruta)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+# ----------------------------------------------------------------------
+# Carpetas y consolidados del día
+# ----------------------------------------------------------------------
+class Boletin:
+    """Rutas de un boletín: DD-MM-AAAA/1pm o 6pm, con los nombres de la skill."""
+
+    def __init__(self, base: Path, fecha: datetime.date, nombre: str):
+        self.fecha, self.nombre = fecha, nombre
+        self.carpeta = base / f"{fecha:%d-%m-%Y}" / nombre
+        self.sufijo = f"Secretaria_General_{fecha:%Y%m%d}_{nombre}"
+
+    def consolidado(self) -> Optional[Path]:
+        """El consolidado vigente: la versión más alta (_v2, _v3…) si hay varias."""
+        patron = re.compile(rf"Consolidado_{self.sufijo}(?:_v(\d+))?\.xlsx", re.I)
+        hallados = []
+        if self.carpeta.is_dir():
+            for p in self.carpeta.iterdir():
+                m = patron.fullmatch(p.name)
+                if m:
+                    hallados.append((int(m.group(1) or 1), p))
+        return max(hallados)[1] if hallados else None
+
+    def ruta_consolidado(self, version: int = 1) -> Path:
+        return self.carpeta / (f"Consolidado_{self.sufijo}" + (f"_v{version}" if version > 1 else "") + ".xlsx")
+
+    @property
+    def txt(self) -> Path:
+        return self.carpeta / f"Resumen_{self.sufijo}.txt"
+
+
+def guardar_consolidado(wb, bol: Boletin, avisos: list) -> Path:
+    actual = bol.consolidado() or bol.ruta_consolidado()
+    try:
+        guardar(wb, actual)
+        return actual
+    except PermissionError:
+        m = re.search(r"_v(\d+)$", actual.stem)
+        nueva = bol.ruta_consolidado((int(m.group(1)) if m else 1) + 1)
+        guardar(wb, nueva)
+        avisos.append(f"{actual.name} estaba abierto en Excel: las notas quedaron en {nueva.name}. "
+                      f"Cierra el anterior sin guardar y sigue trabajando en {nueva.name}.")
+        return nueva
+
+
+def unir_consolidados(rutas: List[Path]) -> Optional[bytes]:
+    """Valores de los consolidados del día en un solo xlsx: el clasificador los usa
+    para repetir subtemas y detectar duplicadas entre la 1 p.m. y las 6 p.m."""
+    if not rutas:
+        return None
+    if len(rutas) == 1:
+        return rutas[0].read_bytes()
+    encabezado, filas = [], []
+    for r in rutas:
+        _, ws, cols = _abrir(r, r.name)
+        encabezado += [c for c in cols if c not in encabezado]
+        filas += [{n: ws.cell(f, c).value for n, c in cols.items()} for f in _filas_con_id(ws, cols)]
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet()
+    ws.append(encabezado)
+    for f in filas:
+        ws.append([f.get(n) for n in encabezado])
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def fijar_boletin(xlsx: bytes, fecha: datetime.date, hora: str) -> bytes:
+    """Escribe FECHA INFORME y HORA B del boletín pedido. La app las deduce de la hora
+    en que corre: un boletín de la 1 p.m. procesado a la 1:05 saldría como de las 6."""
+    wb, ws, cols = _abrir(xlsx, "El dossier limpio")
+    for f in _filas_con_id(ws, cols):
+        ws.cell(f, cols["HORA B"]).value = hora
+        ws.cell(f, cols["FECHA INFORME"]).value = datetime.datetime(fecha.year, fecha.month, fecha.day)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+# ----------------------------------------------------------------------
+# Salidas: Excel del Power BI, txt y lista de revisión
+# ----------------------------------------------------------------------
+def cuenta(ws, fila, cols) -> bool:
+    """¿La nota va al Power BI? (mismo criterio que el txt: ni duplicada, ni No aplica, ni sin tono)"""
+    return (not _texto(ws, fila, cols, "ID duplicada")
+            and _texto(ws, fila, cols, "Tono_IA").lower() not in resumen.NO_CUENTA)
+
+
+def excel_power_bi(consolidado: Path, destino: Path, avisos: list) -> Optional[tuple]:
+    """Escribe el Excel del Power BI. Devuelve (ruta, notas) o None si está abierto."""
+    _, ws, cols = _abrir(consolidado, consolidado.name)
+    todas = _filas_con_id(ws, cols)
+    filas, vistos = [], set()
+    for f in todas:
+        idn = _id(ws.cell(f, cols["ID Noticia"]).value)
+        if idn not in vistos and cuenta(ws, f, cols):
+            filas.append(f)
+            vistos.add(idn)
+    sin_tono = [_texto(ws, f, cols, "ID Noticia") for f in todas
+                if not _texto(ws, f, cols, "Tono_IA") and not _texto(ws, f, cols, "ID duplicada")]
+    if sin_tono:
+        avisos.append(f"{len(sin_tono)} notas del consolidado no tienen tono y no van al Power BI: "
+                      + ", ".join(sin_tono[:10]) + ("…" if len(sin_tono) > 10 else ""))
+    if destino.exists():
+        try:
+            previo = openpyxl.load_workbook(destino, read_only=True)
+            autor = previo.properties.creator
+            previo.close()
+        except Exception:
+            autor = None
+        if autor != AUTOR:
+            propio = destino.with_name(destino.stem + "_automatico" + destino.suffix)
+            avisos.append(f"{destino.name} no lo creó este script, así que no se tocó. "
+                          f"Las notas quedaron en {propio.name}.")
+            destino = propio
+    wb, ws_bi = libro_nuevo(ws)
+    wb.properties.creator = AUTOR
+    copiar_filas(ws, filas, ws_bi)
+    try:
+        guardar(wb, destino)
+    except PermissionError:
+        avisos.append(f"{destino.name} está abierto en Excel y NO se actualizó. "
+                      "Ciérralo y corre la opción de actualizar.")
+        return None
+    return destino, len(filas)
+
+
+def escribir_txt(consolidado: Path, bol: Boletin, llamar: Optional[Callable], avisos: list) -> Optional[Path]:
+    datos = consolidado.read_bytes()
+    try:
+        notas, _ = resumen.notas_del_boletin(datos)
+        est = resumen.estadisticas(notas)
+        if not est["total"]:
+            raise ValueError("no hay notas clasificadas")
+        if llamar is None and bol.txt.exists():
+            # El txt que ya está lo redactó la skill o el modelo: no se cambia por
+            # uno armado con los subtemas; solo se avisa si ya no cuadra.
+            previo = bol.txt.read_text(encoding="utf-8-sig", errors="replace")
+            frase = f"{est['tono'].lower()} del {resumen.porcentaje(est['pct'])}"
+            if frase not in previo.replace("\u00a0", " "):
+                avisos.append(f"El txt no cuadra con el consolidado: ahora el tono es {frase}. "
+                              "Corrígelo o pídele a la skill que lo regenere.")
+            return bol.txt
+        r = resumen.generar_resumen(datos, llamar=llamar)
+        guardar(r["texto"], bol.txt)
+        if r["redaccion"] != "modelo":
+            avisos.append("El txt usa los nombres de los subtemas tal cual: revisa la redacción antes de enviarlo.")
+        return bol.txt
+    except ValueError as exc:
+        avisos.append(f"No se generó el txt: {exc}")
+    except PermissionError:
+        avisos.append(f"{bol.txt.name} está abierto y no se actualizó.")
+    return None
+
+
+def lista_revision(bol: Boletin, filas: List[dict], momento: datetime.datetime) -> Optional[Path]:
+    if not filas:
+        return None
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Revisar"
+    enc = ["Qué revisar", "Fila en el consolidado", "ID Noticia", "Título", "Tono", "Subtema", "Motivo"]
+    ws.append(enc)
+    for f in filas:
+        ws.append([f.get(c) for c in enc])
+        for c in ws[ws.max_row]:
+            if c.data_type == "f":
+                c.data_type = "s"
+    for col, ancho in zip("ABCDEFG", (24, 12, 14, 60, 12, 40, 80)):
+        ws.column_dimensions[col].width = ancho
+    ws.freeze_panes = "A2"
+    # En su propia carpeta, para que la skill no la tome por un dossier pendiente.
+    ruta = bol.carpeta / "por revisar" / f"Revisar_{bol.sufijo}_{momento:%H%M%S}.xlsx"
+    guardar(wb, ruta)
+    return ruta
+
+
+# ----------------------------------------------------------------------
+# Procesos
+# ----------------------------------------------------------------------
+def buscar_entradas(cfg: dict) -> List[Path]:
+    if not cfg["entrada"].is_dir():
+        cfg["entrada"].mkdir(parents=True, exist_ok=True)
+    hallados = [p for p in cfg["entrada"].glob(cfg["patron"])
+                if p.is_file() and p.suffix.lower() == ".xlsx" and not p.name.startswith("~")]
+    if not hallados:
+        raise ErrorBoletin(f"No hay xlsx nuevos en {cfg['entrada']}. Descarga la información del programa ahí.")
+    return sorted(hallados, key=lambda p: (p.stat().st_mtime, p.name))
+
+
+def _leer_entrada(ruta: Path) -> bytes:
+    from pipeline import leer_columnas_xlsx
+    try:
+        datos = ruta.read_bytes()
+    except PermissionError as exc:
+        raise ErrorBoletin(f"No se puede leer {ruta.name}: ciérralo en Excel y vuelve a intentar.") from exc
+    columnas = {c for c, _ in leer_columnas_xlsx(datos)}
+    if not columnas & {"NoticiaId", "ID Noticia"} or not {"Título", "Medio"} <= columnas:
+        raise ErrorBoletin(f"{ruta.name} no parece un dossier del programa de monitoreo (faltan NoticiaId, "
+                           "Título o Medio), o la descarga quedó incompleta. No se procesó nada de este archivo.")
+    return datos
+
+
+def _archivar(ruta: Path, cfg: dict, momento: datetime.datetime) -> None:
+    """Mueve la entrada ya procesada a entrada/procesados (nunca se borra)."""
+    if ruta.parent.resolve() != cfg["entrada"].resolve():
+        return
+    carpeta = cfg["entrada"] / "procesados"
+    carpeta.mkdir(exist_ok=True)
+    destino = carpeta / ruta.name
+    if destino.exists():
+        destino = carpeta / f"{ruta.stem}_{momento:%Y%m%d_%H%M%S}{ruta.suffix}"
+    shutil.move(str(ruta), str(destino))
+
+
+def procesar(cfg: dict, nombre: str, *, entradas: Optional[List[Path]] = None, llamar: Optional[Callable] = None,
+             mapas=({}, {}), ids_analizados=None, ahora: Optional[datetime.datetime] = None,
+             decir: Callable[[str], None] = print) -> dict:
+    """Procesa los xlsx de entrada en el boletín `nombre` (1pm/6pm) de hoy.
+
+    Con `llamar` (modelo) clasifica y consolida. Sin él, deja el dossier limpio en la
+    carpeta del boletín para que lo clasifique la skill."""
+    from pipeline import process_dossier
+    ahora = ahora or ahora_bogota()
+    bol = Boletin(cfg["carpeta"], ahora.date(), nombre)
+    otro = Boletin(cfg["carpeta"], ahora.date(), "6pm" if nombre == "1pm" else "1pm")
+    limpieza = config_limpieza(ids_analizados)
+    hora = limpieza["hora_boletin_manana" if nombre == "1pm" else "hora_boletin_tarde"]
+    res = {"boletin": bol, "avisos": [], "agregadas": 0, "omitidas_id": 0, "ya_analizadas": 0,
+           "duplicadas": 0, "no_aplica": 0, "dudosas": 0, "limpios": [], "pendientes": []}
+    avisos, revisar = res["avisos"], []
+
+    try:
+        for ruta in entradas or buscar_entradas(cfg):
+            decir(f"\n{ruta.name}: limpiando…")
+            limpio = process_dossier(io.BytesIO(_leer_entrada(ruta)), *mapas, ai_config=limpieza)
+            res["ya_analizadas"] += limpio["omitidas_analizadas"]
+            if limpio["medios_sin_mapear"]:
+                avisos.append("Medios sin región en la hoja de Google: " + ", ".join(limpio["medios_sin_mapear"]))
+            if not limpio["total_rows"]:
+                decir("  Todas sus notas ya estaban analizadas.")
+                _archivar(ruta, cfg, ahora)
+                continue
+            datos = fijar_boletin(limpio["output_data"], bol.fecha, hora)
+
+            if llamar is None:
+                destino = bol.carpeta / limpio["output_filename"]
+                n = 2
+                while destino.exists():
+                    destino = bol.carpeta / f"{Path(limpio['output_filename']).stem}_{n}.xlsx"
+                    n += 1
+                guardar(datos, destino)
+                res["limpios"].append(destino)
+                _archivar(ruta, cfg, ahora)
+                continue
+
+            del_dia = [p for p in (otro.consolidado(), bol.consolidado()) if p]
+            clasificado, r = clasificar_xlsx(datos, CLIENTE_IA, consolidado_bytes=unir_consolidados(del_dia),
+                                             llamar=llamar, progreso=lambda _p, m: decir("  " + m))
+            ya = set()
+            for p in del_dia:
+                _, ws, cols = _abrir(p, p.name)
+                ya |= {_id(ws.cell(f, cols["ID Noticia"]).value) for f in _filas_con_id(ws, cols)}
+
+            _, ws_new, cols = _abrir(clasificado)
+            nuevas, sin_clasificar = [], []
+            for f in _filas_con_id(ws_new, cols):
+                idn = _id(ws_new.cell(f, cols["ID Noticia"]).value)
+                if idn in ya:
+                    res["omitidas_id"] += 1
+                elif not _texto(ws_new, f, cols, "Tono_IA"):
+                    sin_clasificar.append(idn)
+                else:
+                    nuevas.append(f)
+                    ya.add(idn)  # una nota con varias menciones sale repetida del programa
+            if nuevas:
+                actual = bol.consolidado()
+                if actual:
+                    wb, ws, c_dst = _abrir(actual, actual.name)
+                    faltan = [c for c in cols if c not in c_dst]
+                    if faltan:
+                        avisos.append(f"{actual.name} no tiene estas columnas y su contenido no se copió: "
+                                      + ", ".join(faltan))
+                else:
+                    wb, ws = libro_nuevo(ws_new)
+                donde = copiar_filas(ws_new, nuevas, ws)
+                guardar_consolidado(wb, bol, avisos)
+                res["agregadas"] += len(nuevas)
+                res["duplicadas"] += sum(_texto(ws_new, f, cols, "Tono_IA") == "Duplicada" for f in nuevas)
+                for que, lista in (("Caso dudoso", r["dudosos"]), ("No aplica: confirmar", r["no_aplica"])):
+                    for x in lista:
+                        fila = donde.get(_id(x["ID Noticia"]))
+                        if fila:
+                            revisar.append({"Qué revisar": que, "Fila en el consolidado": fila,
+                                            "Tono": x.get("Tono", NO_APLICA),
+                                            "Subtema": x.get("Subtema", "Cont relacionado"),
+                                            **{k: x[k] for k in ("ID Noticia", "Título", "Motivo")}})
+            if sin_clasificar:
+                res["pendientes"] += sin_clasificar
+                avisos.append(f"El modelo no devolvió {len(sin_clasificar)} notas de {ruta.name} "
+                              f"({', '.join(sin_clasificar[:10])}). El archivo sigue en entrada: vuelve a correr "
+                              "la misma opción y solo se clasificarán esas.")
+            else:
+                _archivar(ruta, cfg, ahora)
+    finally:
+        # Aunque falle un archivo, queda la lista de lo que ya entró al consolidado.
+        res["no_aplica"] = sum(x["Qué revisar"].startswith("No aplica") for x in revisar)
+        res["dudosas"] = len(revisar) - res["no_aplica"]
+        res["revisar"] = lista_revision(bol, revisar, ahora)
+    if llamar is not None and bol.consolidado():
+        res.update(generar_salidas(cfg, bol, llamar, avisos))
+    return res
+
+
+def generar_salidas(cfg: dict, bol: Boletin, llamar: Optional[Callable], avisos: list) -> dict:
+    consolidado = bol.consolidado()
+    if consolidado is None:
+        raise ErrorBoletin(f"No hay consolidado en {bol.carpeta}.")
+    return {"consolidado": consolidado,
+            "power_bi": excel_power_bi(consolidado, cfg["excel_power_bi"], avisos),
+            "txt": escribir_txt(consolidado, bol, llamar, avisos)}
+
+
+def comparar(revisado: Path, llamar: Callable, decir: Callable[[str], None] = print) -> dict:
+    """Vuelve a clasificar con IA un consolidado ya revisado y mide las diferencias.
+
+    El revisado no se toca: se clasifica una copia con las columnas vacías."""
+    _, ws_ok, cols = _abrir(revisado, revisado.name)
+    wb, ws, _ = _abrir(revisado, revisado.name)
+    for f in _filas_con_id(ws, cols):
+        for c in CLASIFICACION:
+            ws.cell(f, cols[c]).value = None
+    out = io.BytesIO()
+    wb.save(out)
+    nuevo, _ = clasificar_xlsx(out.getvalue(), CLIENTE_IA, llamar=llamar, progreso=lambda _p, m: decir("  " + m))
+    _, ws_ia, _ = _abrir(nuevo)
+
+    filas = [f for f in _filas_con_id(ws_ok, cols) if _texto(ws_ok, f, cols, "Tono_IA") not in ("", "Duplicada")]
+    if not filas:
+        raise ErrorBoletin(f"{revisado.name} no tiene notas clasificadas para comparar.")
+    iguales = {c: 0 for c in CLASIFICACION}
+    wb_dif = openpyxl.Workbook()
+    ws_dif = wb_dif.active
+    ws_dif.title = "Diferencias"
+    ws_dif.append(["ID Noticia", "Título", "Columna", "Revisado", "IA"])
+    for f in filas:
+        for c in CLASIFICACION:
+            a, b = _texto(ws_ok, f, cols, c), _texto(ws_ia, f, cols, c)
+            if a.lower() == b.lower():
+                iguales[c] += 1
+            else:
+                ws_dif.append([ws_ok.cell(f, cols["ID Noticia"]).value, _texto(ws_ok, f, cols, "Título")[:150], c, a, b])
+                for celda in ws_dif[ws_dif.max_row]:
+                    if celda.data_type == "f":
+                        celda.data_type = "s"
+    for col, ancho in zip("ABCDE", (14, 70, 14, 45, 45)):
+        ws_dif.column_dimensions[col].width = ancho
+    ruta = revisado.parent / "por revisar" / f"Comparacion_IA_{revisado.stem}.xlsx"
+    guardar(wb_dif, ruta)
+    return {"notas": len(filas), "pct": {c: 100.0 * n / len(filas) for c, n in iguales.items()}, "archivo": ruta}
+
+
+# ----------------------------------------------------------------------
+# Línea de comandos
+# ----------------------------------------------------------------------
+def _informe(res: dict) -> None:
+    bol = res["boletin"]
+    print(f"\n===== Boletín {bol.nombre} del {bol.fecha:%d-%m-%Y} =====")
+    if "agregadas" in res and not res["limpios"]:
+        print(f"Notas agregadas: {res['agregadas']} (duplicadas: {res['duplicadas']}, no aplica: {res['no_aplica']})")
+        print(f"Omitidas: {res['omitidas_id']} ya estaban en el consolidado, {res['ya_analizadas']} en la hoja de Google")
+    if res.get("consolidado"):
+        print(f"Consolidado: {res['consolidado']}")
+    if res.get("power_bi"):
+        print(f"Excel del Power BI ({res['power_bi'][1]} notas): {res['power_bi'][0]}")
+    if res.get("txt"):
+        print(f"Resumen: {res['txt']}")
+    if res.get("revisar"):
+        print(f"\nPOR REVISAR ({res['dudosas']} dudosas, {res['no_aplica']} no aplica): {res['revisar']}")
+        print("Si corriges algo, hazlo en el consolidado y corre la opción de actualizar.")
+    for p in res["limpios"]:
+        print(f"Dossier limpio: {p}")
+    if res["limpios"]:
+        print("Falta clasificar: corre la skill de Secretaría y después la opción de actualizar.")
+    for a in res["avisos"]:
+        print(f"AVISO: {a}")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Boletín de Secretaría General en un solo paso.")
+    ap.add_argument("boletin", nargs="?", choices=BOLETINES)
+    ap.add_argument("--sin-ia", action="store_true", help="solo limpia; la clasificación la hace la skill")
+    ap.add_argument("--actualizar", action="store_true", help="rehace el Excel del Power BI y el txt")
+    ap.add_argument("--fecha", help="con --actualizar: día del boletín, DD-MM-AAAA (por defecto, hoy)")
+    ap.add_argument("--archivo", nargs="+", type=Path, help="xlsx a procesar, en vez de la carpeta entrada")
+    ap.add_argument("--comparar", type=Path, metavar="REVISADO", help="mide la IA contra un consolidado revisado")
+    ap.add_argument("--config", type=Path, default=RAIZ / "boletin_config.ini")
+    a = ap.parse_args(argv)
+    if not a.comparar and not a.boletin:
+        ap.error("indica el boletín: 1pm o 6pm")
+    if a.fecha and not a.actualizar:
+        ap.error("--fecha solo se usa con --actualizar")
+
+    for flujo in (sys.stdout, sys.stderr):
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+    logging.getLogger().setLevel(logging.ERROR)
+    try:
+        secretos = leer_secretos()
+        clave = secretos["ANTHROPIC_API_KEY"]
+        llamar = llamar_anthropic(clave) if clave and not a.sin_ia else None
+        if a.comparar:
+            if llamar is None:
+                raise ErrorBoletin("Para comparar hace falta ANTHROPIC_API_KEY en .streamlit/secrets.toml.")
+            if not a.comparar.exists():
+                raise ErrorBoletin(f"No existe {a.comparar}.")
+            r = comparar(a.comparar, llamar)
+            print(f"\n{r['notas']} notas comparadas. Coincidencia con lo revisado:")
+            for c, p in r["pct"].items():
+                print(f"  {c}: {resumen.porcentaje(p)}")
+            print(f"(Subtema_IA cuenta solo nombres idénticos.)\nDiferencias: {r['archivo']}")
+            return 0
+
+        cfg = leer_config(a.config)
+        if a.actualizar:
+            try:
+                fecha = (datetime.datetime.strptime(a.fecha, "%d-%m-%Y") if a.fecha else ahora_bogota()).date()
+            except ValueError as exc:
+                raise ErrorBoletin("La fecha va como DD-MM-AAAA, por ejemplo 31-12-2026.") from exc
+            res = {"boletin": Boletin(cfg["carpeta"], fecha, a.boletin), "avisos": [], "limpios": []}
+            res.update(generar_salidas(cfg, res["boletin"], llamar, res["avisos"]))
+        else:
+            for p in a.archivo or []:
+                if not p.exists():
+                    raise ErrorBoletin(f"No existe {p}.")
+            entradas = a.archivo or buscar_entradas(cfg)
+            if llamar is None and not a.sin_ia:
+                print("Sin ANTHROPIC_API_KEY: solo se hace la limpieza; la clasificación queda para la skill.")
+            mapas = (leer_mapa(secretos["REGIONES_CSV_URL"], "REGIONES_CSV_URL"),
+                     leer_mapa(secretos["INTERNET_CSV_URL"], "INTERNET_CSV_URL"))
+            ids = None
+            if cfg["excluir_analizadas"]:
+                from pipeline import cargar_ids_analizados_desde_sheets
+                ids = cargar_ids_analizados_desde_sheets()
+            res = procesar(cfg, a.boletin, entradas=entradas, llamar=llamar, mapas=mapas, ids_analizados=ids)
+        _informe(res)
+        return 1 if res.get("pendientes") or ("power_bi" in res and res["power_bi"] is None) else 0
+    except ErrorBoletin as exc:
+        print(f"\nERROR: {exc}")
+        return 2
+    except Exception as exc:
+        print(f"\nERROR: {type(exc).__name__}: {exc}")
+        print("No se cambió ningún archivo a medias. Lo que faltó sigue en la carpeta de entrada: puedes volver a correr.")
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

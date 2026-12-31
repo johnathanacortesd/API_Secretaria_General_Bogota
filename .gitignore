@@ -5,3 +5,8 @@ historial/*.jsonl
 
 # Memoria de clasificaciones por cliente (se genera al correr)
 historial/memoria_*.json
+
+# Automatización local: rutas, claves y entorno de cada equipo
+boletin_config.ini
+.streamlit/secrets.toml
+.venv/

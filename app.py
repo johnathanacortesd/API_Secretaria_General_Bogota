@@ -67,7 +67,7 @@ from resumen_boletin import generar_resumen
 CLIENTE_IA = "secretaria"
 
 # Versión visible de la app (se muestra en el encabezado). Actualizar en cada release.
-APP_VERSION = "v1.60"
+APP_VERSION = "v1.61"
 
 
 def _historial_dir_secreto():
@@ -488,6 +488,9 @@ def _render_clasificacion(resumen, error) -> None:
         if resumen.get("duplicadas_consolidado"):
             st.markdown("**Duplicadas frente al consolidado (mismo Medio y Web Ext):** %d"
                         % resumen["duplicadas_consolidado"])
+    if resumen.get("no_aplica"):
+        st.markdown("**No aplica: sin relación con el cliente (%d)**" % len(resumen["no_aplica"]))
+        st.dataframe(pd.DataFrame(resumen["no_aplica"]), hide_index=True, use_container_width=True)
     if resumen.get("dudosos"):
         st.markdown("**Casos dudosos para revisar (%d)**" % len(resumen["dudosos"]))
         st.dataframe(pd.DataFrame(resumen["dudosos"]), hide_index=True, use_container_width=True)

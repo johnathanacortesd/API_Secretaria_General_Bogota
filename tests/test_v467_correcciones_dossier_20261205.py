@@ -36,10 +36,15 @@ def test_editorial_y_opinion_van_como_opinion_de_terceros():
 def test_ranking_y_subtemas_fijos_conservan_tipo():
     out = _clasificar({
         "1": {"tipo": "Ranking", "genero": "Editorial"},
-        "2": {"subtema": "Entorno Gustavo Petro", "tipo": "Información general", "genero": "Opinión"},
+        "2": {"subtema": "Entorno Gustavo Petro", "tipo": "Institucional", "genero": "Noticia"},
+        # v1.61: la skill pide Opinión de terceros en toda columna de opinión,
+        # aunque sea Foto, Entorno Gustavo Petro o Aspirantes Alcaldía.
+        "3": {"subtema": "Entorno Gustavo Petro", "tipo": "Información general", "genero": "Opinión"},
+        "4": {"subtema": "Foto", "tipo": "Información general", "genero": "Opinión"},
     })
     assert out["1"][0] == "Ranking"
     assert out["2"][0] == "Información general"
+    assert out["3"] == out["4"] == ("Opinión de terceros", "Opinión")
 
 
 def test_regla_haiku_editorial_tambien_es_opinion_de_terceros():

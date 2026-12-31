@@ -5,6 +5,22 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.61 — Boletín en un solo comando y reglas de la skill (2026-12-31)
+
+- **`boletin_automatico.py`** (y `boletin.bat` para Windows): toma el xlsx
+  descargado, lo limpia, lo clasifica, lo agrega al consolidado del boletín y
+  escribe el Excel del Power BI (sin Duplicadas ni No aplica), el txt y la
+  lista de casos por revisar. Sin clave de API solo limpia y deja el dossier
+  donde lo busca la skill. Instalación y uso en `AUTOMATIZACION.md`.
+- La clasificación con IA de la app sigue ahora las reglas de la skill que le
+  faltaban: **No aplica / Cont relacionado**, pronunciamiento sin gestión,
+  crítica con defensa de la Alcaldía, campañas propias y tono de las notas
+  mixtas según lo que predomina.
+- Una columna de **Opinión** lleva TIPO Opinión de terceros aunque sea Foto,
+  Entorno Gustavo Petro o Aspirantes Alcaldía.
+- **txt de resumen:** el tema del primer párrafo es el de más notas del tono
+  que se reporta, no el de más notas en general.
+
 ### v1.59 — Clasificación con IA: salidas estructuradas (2026-12-04)
 
 - Corrige el error 400 «tool_choice: type "tool" and "any" are not supported
