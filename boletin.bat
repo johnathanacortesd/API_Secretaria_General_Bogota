@@ -22,10 +22,10 @@ if not "%~1"=="" (
 
 echo.
 echo   BOLETIN SECRETARIA GENERAL
-echo   1. Procesar boletin de la 1 p.m.
-echo   2. Procesar boletin de las 6 p.m.
-echo   3. Actualizar Power BI y resumen de la 1 p.m.
-echo   4. Actualizar Power BI y resumen de las 6 p.m.
+echo   1. Procesar la ultima descarga: 1 p.m.
+echo   2. Procesar la ultima descarga: 6 p.m.
+echo   3. Pasar a la base del Power BI: 1 p.m.
+echo   4. Pasar a la base del Power BI: 6 p.m.
 echo.
 choice /c 1234 /n /m "Elige una opcion (1-4): "
 if errorlevel 4 goto act6

@@ -7,11 +7,12 @@ import datetime
 import io
 import json
 import os
+import zipfile
 
 import openpyxl
 import pytest
 
-import acumulado_power_bi as A
+import base_power_bi as A
 import boletin_automatico as B
 import clasificador_ia as ci
 import resumen_boletin as R
@@ -44,15 +45,21 @@ def _descarga(ruta, notas):
                    n[4] if len(n) > 4 else "Alcaldía de Bogotá", 1000])
     ruta.parent.mkdir(parents=True, exist_ok=True)
     wb.save(ruta)
+    _fechar(ruta, AHORA)
     return ruta
+
+
+def _fechar(ruta, momento):
+    os.utime(ruta, (momento.timestamp(), momento.timestamp()))
 
 
 @pytest.fixture
 def cfg(tmp_path):
     base = tmp_path / "secretaria bogota"
     base.mkdir()
-    return {"carpeta": base, "entrada": base / "entrada", "patron": "*.xlsx", "excluir_analizadas": True,
-            "excel_power_bi": base / "Power BI" / "Base_PowerBI_Secretaria.xlsx"}
+    return {"carpeta": base, "entrada": tmp_path / "programa" / "Análisis", "excluir_analizadas": True,
+            "base_power_bi": tmp_path / "Plantilla" / "Base, boletín SGB diario.xlsx",
+            "enlace": "https://ejemplo.co/informe"}
 
 
 def _procesar(cfg, nombre="1pm", modelo=None, **kw):
@@ -87,10 +94,6 @@ def test_proceso_completo(cfg):
     assert {f["FECHA INFORME"] for f in filas.values()} == {datetime.datetime(2026, 12, 31)}
     assert (filas[102]["Tono_IA"], filas[102]["ID duplicada"]) == ("Duplicada", 101)
     assert [filas[103][c] for c in B.CLASIFICACION] == ["No aplica", "Cont relacionado", "-", "-"]
-    # Power BI: sin duplicadas ni No aplica, con las mismas columnas más la marca
-    bi = _tabla(cfg["excel_power_bi"])
-    assert sorted(f["ID Noticia"] for f in bi) == [101, 104]
-    assert list(bi[0]) == list(filas[101]) + ["Boletín actual"]
     # txt con las notas que cuentan (1 positiva de 2)
     assert "tono positivo del 50,0 %" in (carpeta / "Resumen_Secretaria_General_20261231_1pm.txt").read_text("utf-8")
     # lista por revisar, fuera de la vista de la skill
@@ -100,8 +103,12 @@ def test_proceso_completo(cfg):
     for r in rev:
         assert ws.cell(r["Fila en el consolidado"], h["ID Noticia"]).value == r["ID Noticia"]
     assert res["revisar"].parent.name == "por revisar"
-    # la descarga se conserva en procesados
-    assert not list(cfg["entrada"].glob("*.xlsx")) and (cfg["entrada"] / "procesados" / "programa.xlsx").exists()
+    # la carpeta es del programa: la descarga sigue ahí, pero no se vuelve a procesar
+    assert [p.name for p in cfg["entrada"].iterdir()] == ["programa.xlsx"]
+    with pytest.raises(B.ErrorBoletin, match="No hay descargas de hoy"):
+        _procesar(cfg, modelo=Modelo(EXTRA))
+    # la base del Power BI espera a la revisión
+    assert "base" not in res and not cfg["base_power_bi"].exists()
 
 
 def _tabla_libre(ruta):
@@ -154,162 +161,12 @@ def test_las_6_no_repite_la_1_y_detecta_sus_duplicadas(cfg):
     assert set(filas) == {301, 302}
     assert (filas[301]["Tono_IA"], filas[301]["ID duplicada"]) == ("Duplicada", 104)
     assert filas[302]["HORA B"] == "6:00 p.m."
-    # El Power BI acumula y marca solo el boletín más reciente
-    bi = {f["ID Noticia"]: f["Boletín actual"] for f in _tabla(cfg["excel_power_bi"])}
-    assert bi == {101: "No", 104: "No", 302: "Sí"}
-    assert res["power_bi"]["notas"] == 1 and res["power_bi"]["total"] == 3
 
 
 def test_nota_con_varias_menciones_entra_una_vez(cfg):
     _descarga(cfg["entrada"] / "a.xlsx", [(101, "Nota", "El Tiempo", "https://a.co/1", "Alcaldía de Bogotá;IDU")])
     res = _procesar(cfg, modelo=Modelo())
     assert [f["ID Noticia"] for f in _tabla(res["consolidado"])] == [101]
-
-
-def test_sin_modelo_deja_el_dossier_para_la_skill_y_luego_actualiza(cfg):
-    _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
-    res = _procesar(cfg)
-    (dossier,) = res["limpios"]
-    assert dossier.parent == cfg["carpeta"] / "31-12-2026" / "1pm"
-    assert dossier.name.startswith("Dossier_Secretaria_General_de_la_Alcaldia_de_Bogota_")
-    assert not cfg["excel_power_bi"].exists() and "consolidado" not in res
-    # la skill deja su consolidado y su txt; actualizar solo hace el Excel
-    bol = res["boletin"]
-    clasificado, _ = ci.clasificar_xlsx(dossier.read_bytes(), CLIENTE, llamar=Modelo(EXTRA), guia="GUIA")
-    bol.ruta_consolidado().write_bytes(clasificado)
-    bol.txt.write_text("Un tono positivo del 50,0 %, texto de la skill.", encoding="utf-8")
-    avisos = []
-    B.generar_salidas(cfg, bol, None, avisos)
-    assert sorted(f["ID Noticia"] for f in _tabla(cfg["excel_power_bi"])) == [101, 104]
-    assert "texto de la skill" in bol.txt.read_text("utf-8") and avisos == []
-    bol.txt.write_text("Un tono neutro del 90,0 %.", encoding="utf-8")
-    B.generar_salidas(cfg, bol, None, avisos)
-    assert "no cuadra" in avisos[0] and "90,0" in bol.txt.read_text("utf-8")
-
-
-CAB_BASE = ["ID", "FECHA", "NOMBRE DE MEDIO", "REGIÓN", "TIPO DE MEDIO", "SECCIÓN", "TÍTULO", " CARACTERES ",
-            "CPE", " AUDIENCIA ", " TIER ", "IMPACTO", "TEMA", "TIPO", "GÉNERO", "ENLACE", "FECHA INFORME",
-            "HORA B", "OBSERVACIÓN"]
-
-
-def _base_usuario(ruta, hora=("1:00 p. m.", "6:00 p. m."), fecha=lambda d: d, enlace="https://x.co/1", tabla=True):
-    """Acumulado como el del usuario: encabezados reales de «Base, boletín SGB»."""
-    from openpyxl.worksheet.table import Table
-    wb = openpyxl.Workbook()
-    wb.active.title = "Notas sueltas"
-    ws = wb.create_sheet("Mes actual")
-    ws.append(CAB_BASE)
-    for i, (d, h) in enumerate([(29, 0), (29, 1), (30, 0), (30, 1)], start=1):
-        dia = datetime.datetime(2026, 12, d)
-        ws.append([i, dia, "El Tiempo", "Bogotá", "Prensa", "Bogotá", f"Vieja {i}", 1200, 5000, 100, 1, "Positivo",
-                   "Tema viejo", "Institucional", "Noticia", enlace, fecha(dia), hora[h], "a mano"])
-    if tabla:
-        ws.add_table(Table(displayName="BaseSGB", ref=f"A1:S{ws.max_row}"))
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(ruta)
-
-
-def test_acumula_sobre_la_base_del_usuario_sin_tocarla(cfg):
-    _base_usuario(cfg["excel_power_bi"])
-    antes = cfg["excel_power_bi"].read_bytes()
-    _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
-    res = _procesar(cfg, modelo=Modelo(EXTRA))
-    nuevo = res["power_bi"]["ruta"]
-    assert cfg["excel_power_bi"].read_bytes() == antes
-    assert nuevo.name == "Base_PowerBI_Secretaria_automatico.xlsx"
-    assert any("no se tocó" in a for a in res["avisos"]) and any("OBSERVACIÓN" in a for a in res["avisos"])
-    wb = openpyxl.load_workbook(nuevo)
-    ws = wb["Mes actual"]  # misma hoja, misma tabla y mismos encabezados, con sus espacios
-    filas = list(ws.iter_rows(values_only=True))
-    assert list(filas[0]) == CAB_BASE + ["Boletín actual"]
-    assert ws.tables["BaseSGB"].ref == f"A1:T{len(filas)}"
-    viejas = list(openpyxl.load_workbook(cfg["excel_power_bi"])["Mes actual"].iter_rows(min_row=2, values_only=True))
-    assert [f[:-1] for f in filas[1:5]] == viejas and {f[-1] for f in filas[1:5]} == {"No"}
-    d = {f[0]: dict(zip(filas[0], f)) for f in filas[5:]}
-    assert set(d) == {101, 104}
-    n = d[101]
-    assert (n["NOMBRE DE MEDIO"], n["IMPACTO"], n["TEMA"]) == ("El Tiempo", "Positivo", "Entrega de colegio en Bosa")
-    assert n["ENLACE"].startswith("http")  # la base guarda la dirección, no la palabra «Link»
-    assert n["HORA B"] == "1:00 p. m."     # escrita como en la base, para no partir el segmentador en dos
-    assert (n["FECHA INFORME"], n["OBSERVACIÓN"], n["Boletín actual"]) == (datetime.datetime(2026, 12, 31), None, "Sí")
-    # la siguiente corrida sigue sobre el nuevo y no repite avisos ni filas
-    B.generar_salidas(cfg, res["boletin"], None, avisos := [])
-    assert len(_tabla_hoja(nuevo)) == 6 and avisos == []
-    assert (nuevo.parent / "respaldo" / nuevo.name).exists()
-
-
-def _tabla_hoja(ruta, hoja="Mes actual"):
-    filas = list(openpyxl.load_workbook(ruta)[hoja].iter_rows(values_only=True))
-    return [dict(zip(filas[0], f)) for f in filas[1:]]
-
-
-def test_usa_los_mismos_tipos_de_dato_que_la_base(cfg):
-    """Excel suele guardar «1:00 p. m.» como hora, y algunas bases traen la fecha como texto."""
-    _base_usuario(cfg["excel_power_bi"], hora=(datetime.time(13), datetime.time(18)),
-                  fecha=lambda d: d.strftime("%d/%m/%Y"), enlace="Link", tabla=False)
-    _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
-    nuevo = _procesar(cfg, "6pm", modelo=Modelo(EXTRA))["power_bi"]["ruta"]
-    n = _tabla_hoja(nuevo)[-1]
-    assert (n["FECHA INFORME"], n["HORA B"], n["ENLACE"]) == ("31/12/2026", datetime.time(18), "Link")
-    assert [f["Boletín actual"] for f in _tabla_hoja(nuevo)] == ["No"] * 4 + ["Sí"] * 2
-
-
-def test_corregir_un_boletin_no_cambia_los_demas(cfg):
-    _base_usuario(cfg["excel_power_bi"])
-    _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
-    _procesar(cfg, modelo=Modelo(EXTRA))
-    _descarga(cfg["entrada"] / "b.xlsx", [(302, "Tarde", "Semana", "https://b.co/tarde")])
-    res = _procesar(cfg, "6pm", modelo=Modelo())
-    nuevo = res["power_bi"]["ruta"]
-    assert [f["ID"] for f in _tabla_hoja(nuevo) if f["Boletín actual"] == "Sí"] == [302]
-    # corrige la 1 p.m. en su consolidado: 104 ya no aplica
-    una = B.Boletin(cfg["carpeta"], AHORA.date(), "1pm")
-    wb = openpyxl.load_workbook(una.consolidado())
-    ws = wb.active
-    h = {c.value: c.column for c in ws[1]}
-    for f in range(2, ws.max_row + 1):
-        if ws.cell(f, h["ID Noticia"]).value == 104:
-            ws.cell(f, h["Tono_IA"]).value = "No aplica"
-    wb.save(una.consolidado())
-    B.generar_salidas(cfg, una, None, avisos := [])
-    filas = _tabla_hoja(nuevo)
-    assert [f["ID"] for f in filas] == [1, 2, 3, 4, 101, 302]
-    assert [f["ID"] for f in filas if f["Boletín actual"] == "Sí"] == [302]
-    assert any("más reciente: 6pm" in a for a in avisos)
-
-
-def test_completa_los_boletines_que_solo_hizo_la_skill(cfg):
-    _base_usuario(cfg["excel_power_bi"])
-    limpio = _xlsx([dict(_nota(900, "De la skill"), **{"Tono_IA": "Neutro", "Subtema_IA": "X"})])
-    for dia, idn in ((28, 900), (30, 901)):  # el 30 ya está en la base: gana la base
-        b = B.Boletin(cfg["carpeta"], datetime.date(2026, 12, dia), "6pm")
-        b.carpeta.mkdir(parents=True)
-        b.ruta_consolidado().write_bytes(limpio)
-    _descarga(cfg["entrada"] / "a.xlsx", NOTAS[:1])
-    res = _procesar(cfg, modelo=Modelo(EXTRA))
-    filas = _tabla_hoja(res["power_bi"]["ruta"])
-    assert [f["ID"] for f in filas] == [1, 2, 3, 4, 900, 101]
-    assert filas[4]["FECHA INFORME"] == datetime.datetime(2026, 12, 28)
-    assert any("28-12-2026 6pm" in a for a in res["avisos"])
-
-
-def test_fecha_futura_mal_escrita_no_es_el_boletin_actual():
-    base = A.Base(["ID", "FECHA INFORME", "HORA B"], [[1, "31/12/2062", "6:00 p.m."], [2, "30/12/2026", "1:00 p.m."]],
-                  "H", None, {})
-    nueva, actual, _ = A.unir(base, {}, [], hasta=datetime.date(2026, 12, 31))
-    assert actual == (datetime.date(2026, 12, 30), "1pm") and [f[-1] for f in nueva.filas] == ["No", "Sí"]
-
-
-def test_base_que_no_se_reconoce_no_se_toca(cfg):
-    cfg["excel_power_bi"].parent.mkdir()
-    wb = openpyxl.Workbook()
-    wb.active["A1"] = "otra cosa"
-    wb.save(cfg["excel_power_bi"])
-    _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
-    res = _procesar(cfg, modelo=Modelo(EXTRA))
-    assert res["power_bi"] is None and res["consolidado"].exists()
-    assert [p.name for p in cfg["excel_power_bi"].parent.iterdir()] == ["Base_PowerBI_Secretaria.xlsx"]
-    assert any("FECHA INFORME y HORA B" in a for a in res["avisos"])
 
 
 def test_consolidado_abierto_en_excel_se_guarda_como_v2(cfg, monkeypatch):
@@ -331,16 +188,6 @@ def test_consolidado_abierto_en_excel_se_guarda_como_v2(cfg, monkeypatch):
     assert not list(primero.parent.glob("~tmp_*"))
 
 
-def test_power_bi_abierto_en_excel_avisa(cfg, monkeypatch):
-    real = os.replace
-    monkeypatch.setattr(B.os, "replace", lambda a, b: (_ for _ in ()).throw(PermissionError("x"))
-                        if "PowerBI" in str(b) else real(a, b))
-    _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
-    res = _procesar(cfg, modelo=Modelo(EXTRA))
-    assert res["power_bi"] is None and res["consolidado"].exists()
-    assert any("NO se actualizó" in a for a in res["avisos"])
-
-
 def test_nota_que_el_modelo_omite_queda_pendiente_y_se_completa(cfg):
     class Omite(Modelo):
         def __call__(self, system, user, tool):
@@ -350,13 +197,13 @@ def test_nota_que_el_modelo_omite_queda_pendiente_y_se_completa(cfg):
             return r
     _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
     res = _procesar(cfg, modelo=Omite(EXTRA))
-    assert res["pendientes"] == ["104"] and (cfg["entrada"] / "a.xlsx").exists()
+    assert res["pendientes"] == ["104"]
     assert 104 not in {f["ID Noticia"] for f in _tabla(res["consolidado"])}
     modelo = Modelo(EXTRA)
     res = _procesar(cfg, modelo=modelo)
     enviadas = json.loads(modelo.llamadas[0][1].split("# Notas a clasificar\n", 1)[1])
     assert [n["id"] for n in enviadas] == ["104"]
-    assert res["agregadas"] == 1 and not res["pendientes"] and not (cfg["entrada"] / "a.xlsx").exists()
+    assert res["agregadas"] == 1 and not res["pendientes"]
 
 
 def test_si_falla_la_ia_no_cambia_nada(cfg):
@@ -365,8 +212,7 @@ def test_si_falla_la_ia_no_cambia_nada(cfg):
     _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
     with pytest.raises(RuntimeError):
         _procesar(cfg, modelo=falla)
-    assert (cfg["entrada"] / "a.xlsx").exists()
-    assert not (cfg["carpeta"] / "31-12-2026").exists()
+    assert not list(cfg["carpeta"].iterdir())  # ni carpeta del día ni registro: se puede repetir
 
 
 def test_notas_ya_analizadas_y_archivo_que_no_es_dossier(cfg):
@@ -376,9 +222,9 @@ def test_notas_ya_analizadas_y_archivo_que_no_es_dossier(cfg):
     wb = openpyxl.Workbook()
     wb.active.append(["Factura", "Valor"])
     wb.save(cfg["entrada"] / "factura.xlsx")
+    _fechar(cfg["entrada"] / "factura.xlsx", AHORA + datetime.timedelta(minutes=5))
     with pytest.raises(B.ErrorBoletin, match="no parece un dossier"):
         _procesar(cfg, modelo=Modelo())
-    assert (cfg["entrada"] / "factura.xlsx").exists()
 
 
 def test_comparar_con_un_dia_revisado(cfg):
@@ -397,11 +243,12 @@ def test_config_con_rutas_de_windows(tmp_path):
     base = tmp_path / "secretaria bogota"
     base.mkdir()
     ini = tmp_path / "boletin_config.ini"
-    ini.write_text(f"[boletin]\ncarpeta = \"{base}\"\nexcel_power_bi = C:\\Users\\nuevo\\100%\\bi.xlsx\n",
+    ini.write_text(f"[boletin]\ncarpeta = \"{base}\"\nentrada = C:\\programa\\Análisis\n"
+                   "base_power_bi = Z:\\nuevo\\100%\\Base, boletín.xlsx\nenlace = https://x.co/-a\n",
                    encoding="utf-8-sig")
     c = B.leer_config(ini)
-    assert c["carpeta"] == base and c["entrada"] == base / "entrada"
-    assert str(c["excel_power_bi"]) == "C:\\Users\\nuevo\\100%\\bi.xlsx"
+    assert c["carpeta"] == base and str(c["entrada"]) == "C:\\programa\\Análisis"
+    assert str(c["base_power_bi"]) == "Z:\\nuevo\\100%\\Base, boletín.xlsx" and c["enlace"] == "https://x.co/-a"
     ini.write_text("[boletin]\ncarpeta = /no/existe\n", encoding="utf-8")
     with pytest.raises(B.ErrorBoletin, match="No existe la carpeta"):
         B.leer_config(ini)
@@ -411,16 +258,306 @@ def test_config_con_rutas_de_windows(tmp_path):
 
 def test_linea_de_comandos_sin_clave(cfg, tmp_path, monkeypatch, capsys):
     ini = tmp_path / "c.ini"
-    ini.write_text(f"[boletin]\ncarpeta = {cfg['carpeta']}\nexcluir_analizadas = no\n", encoding="utf-8")
+    ini.write_text(f"[boletin]\ncarpeta = {cfg['carpeta']}\nentrada = {cfg['entrada']}\n"
+                   "excluir_analizadas = no\n", encoding="utf-8")
+    monkeypatch.setattr(B, "ahora_bogota", lambda: AHORA)
     monkeypatch.setattr(B, "leer_secretos", lambda: {"REGIONES_CSV_URL": "x", "INTERNET_CSV_URL": "x",
                                                      "ANTHROPIC_API_KEY": ""})
     monkeypatch.setattr(B, "leer_mapa", lambda url, nombre: {})
-    assert B.main(["1pm", "--config", str(ini)]) == 2  # sin archivos en entrada
+    assert B.main(["1pm", "--config", str(ini)]) == 2  # no existe la carpeta de descargas
     _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
     assert B.main(["1pm", "--config", str(ini)]) == 0
     salida = capsys.readouterr().out
     assert "corre la skill" in salida and "Dossier limpio" in salida
     assert B.main(["1pm", "--actualizar", "--config", str(ini)]) == 2  # aún no hay consolidado
+
+
+# ---------------------------------------------------------------- descargas del programa
+def test_solo_toma_la_ultima_descarga_de_hoy(cfg):
+    viejo = _descarga(cfg["entrada"] / "ayer.xlsx", [(1, "Vieja", "El Tiempo", "https://a.co/v")])
+    _fechar(viejo, AHORA - datetime.timedelta(days=1))
+    with pytest.raises(B.ErrorBoletin, match="El último es ayer.xlsx, del 30-12-2026"):
+        B.ultima_descarga(cfg, AHORA.date())
+    _fechar(_descarga(cfg["entrada"] / "manana.xlsx", NOTAS[:1]), AHORA - datetime.timedelta(hours=3))
+    _descarga(cfg["entrada"] / "mediodia.xlsx", NOTAS[3:])
+    res = _procesar(cfg, modelo=Modelo(EXTRA))
+    assert [f["ID Noticia"] for f in _tabla(res["consolidado"])] == [104]
+    assert any("manana.xlsx" in a and "ayer" not in a for a in res["avisos"])
+    res = _procesar(cfg, modelo=Modelo(EXTRA))  # repetir la opción toma la que faltaba
+    assert [f["ID Noticia"] for f in _tabla(res["consolidado"])] == [104, 101]
+    # el programa vuelve a generar un archivo con el mismo nombre: es una descarga nueva
+    _fechar(_descarga(cfg["entrada"] / "mediodia.xlsx", NOTAS[2:3]), AHORA + datetime.timedelta(minutes=9))
+    assert B.ultima_descarga(cfg, AHORA.date())[0].name == "mediodia.xlsx"
+
+
+# ---------------------------------------------------------------- base del Power BI
+CAB_BASE = ["ID", "FECHA", "NOMBRE DE MEDIO", "REGIÓN", "TIPO DE MEDIO", "SECCIÓN", "TÍTULO", " CARACTERES ",
+            "CPE", " AUDIENCIA ", " TIER ", "IMPACTO", "TEMA", "TIPO", "GÉNERO", "ENLACE", "FECHA INFORME",
+            "HORA B", "OBSERVACIÓN"]
+
+
+def _base(ruta, dias=((29, 0), (29, 1), (30, 0), (30, 1)), hora=("1:00 p. m.", "6:00 p. m."), fecha=lambda d: d,
+          enlace="Link", tabla=True, vacias=3):
+    """Base como la del usuario: encabezados reales de «Base, boletín SGB», otra hoja, tabla o
+    filtro, formato condicional, hipervínculos y filas vacías con formato debajo."""
+    import xlsxwriter
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    wb = xlsxwriter.Workbook(str(ruta))
+    otra = wb.add_worksheet("Tablas & notas")
+    otra.write_formula("A1", "=COUNTA('Mes actual'!A:A)-1", None, 4)
+    ws = wb.add_worksheet("Mes actual")
+    f_fecha = wb.add_format({"num_format": "dd/mm/yyyy", "border": 1})
+    f_hora = wb.add_format({"num_format": "h:mm AM/PM", "border": 1})
+    f = wb.add_format({"border": 1, "font_name": "Arial"})
+    for j, h in enumerate(CAB_BASE):
+        ws.write(0, j, h, f)
+
+    def pon(r, j, v):
+        if isinstance(v, datetime.time):
+            ws.write_datetime(r, j, v, f_hora)
+        elif isinstance(v, datetime.datetime):
+            ws.write_datetime(r, j, v, f_fecha)
+        elif v == "Link":
+            ws.write_url(r, j, f"https://viejo.co/{r}", f, "Link")
+        elif isinstance(v, str):
+            ws.write_string(r, j, v, f)
+        else:
+            ws.write(r, j, v, f)
+    for i, (d, h) in enumerate(dias, start=1):
+        dia = datetime.datetime(2026, 12, d)
+        for j, v in enumerate([i, dia, "El Tiempo", "Bogotá", "Prensa", "Bogotá", f"Vieja {i}", 1200, 5000, 100, 1,
+                               "Positivo", "Tema viejo", "Institucional", "Noticia", enlace, fecha(dia), hora[h], "a mano"]):
+            pon(i, j, v)
+    ult = len(dias)
+    for r in range(ult + 1, ult + 1 + vacias):
+        for j in range(len(CAB_BASE)):
+            ws.write_blank(r, j, None, f)
+    if tabla:
+        ws.add_table(0, 0, max(ult, 1), len(CAB_BASE) - 1, {"name": "BaseSGB", "columns": [
+            {"header": h, "header_format": f} for h in CAB_BASE]})
+    else:
+        ws.autofilter(0, 0, ult, len(CAB_BASE) - 1)
+    ws.conditional_format("I2:I999", {"type": "data_bar", "data_bar_2010": True})
+    ws.data_validation("L2:L999", {"validate": "list", "source": ["Positivo", "Neutro", "Negativo"]})
+    ws.set_landscape()
+    ws.set_header("Boletín")
+    wb.close()
+    return ruta
+
+
+def _hoja(ruta, hoja="Mes actual"):
+    filas = list(openpyxl.load_workbook(ruta)[hoja].iter_rows(values_only=True))
+    return [dict(zip(filas[0], f)) for f in filas[1:]]
+
+
+def _un_boletin(cfg, nombre="1pm", notas=NOTAS, extra=EXTRA, archivo="a.xlsx"):
+    _descarga(cfg["entrada"] / archivo, notas)
+    res = _procesar(cfg, nombre, modelo=Modelo(extra))
+    return res["boletin"]
+
+
+def _actualizar(cfg, bol):
+    return B.actualizar(cfg, bol, ahora=AHORA)
+
+
+def _corregir(bol, idn, **campos):
+    wb = openpyxl.load_workbook(bol.consolidado())
+    ws = wb.active
+    h = {c.value: c.column for c in ws[1]}
+    fila = next(f for f in range(2, ws.max_row + 1) if ws.cell(f, h["ID Noticia"]).value == idn)
+    for c, v in campos.items():
+        ws.cell(fila, h[c]).value = v
+    wb.save(bol.consolidado())
+
+
+def test_agrega_al_final_de_la_base_y_no_cambia_lo_demas(cfg):
+    base = _base(cfg["base_power_bi"])
+    antes, viejas = base.read_bytes(), _hoja(base)[:4]
+    res = _actualizar(cfg, _un_boletin(cfg))
+    assert (res["base"]["agregadas"], res["base"]["reemplazadas"]) == (2, 0)
+    filas = _hoja(base)
+    assert filas[:4] == viejas and [f["ID"] for f in filas[4:]] == [101, 104]  # sin filas vacías en medio
+    n = filas[4]
+    assert (n["NOMBRE DE MEDIO"], n["IMPACTO"], n["TEMA"]) == ("El Tiempo", "Positivo", "Entrega de colegio en Bosa")
+    assert n["HORA B"] == "1:00 p. m."  # escrita como en la base, para no partir el segmentador en dos
+    assert n["FECHA INFORME"] == datetime.datetime(2026, 12, 31) and n["OBSERVACIÓN"] is None
+    assert any("OBSERVACIÓN" in a for a in res["avisos"])
+    assert any("Tablas & notas" in a and "Mes actual" not in a for a in res["avisos"])  # otra hoja con fórmulas
+    ws = openpyxl.load_workbook(base)["Mes actual"]
+    assert ws.tables["BaseSGB"].ref == ws.tables["BaseSGB"].autoFilter.ref == "A1:S7"
+    assert (ws["Q6"].number_format, ws["C6"].font.name, ws["C6"].border.left.style) == ("dd/mm/yyyy", "Arial", "thin")
+    assert ws["P3"].hyperlink.target == "https://viejo.co/2"
+    # solo cambian la hoja, su tabla y sus enlaces; lo demás queda byte por byte
+    a, b = zipfile.ZipFile(io.BytesIO(antes)), zipfile.ZipFile(base)
+    cambian = {x for x in b.namelist() if x not in a.namelist() or a.read(x) != b.read(x)}
+    assert cambian <= {"xl/worksheets/sheet2.xml", "xl/worksheets/_rels/sheet2.xml.rels", "xl/tables/table1.xml"}
+    xml = b.read("xl/worksheets/sheet2.xml").decode()
+    assert "<dataBar" in xml and "<dataValidation " in xml and "x14:dataBar" in xml and "Boletín" in xml
+    # respaldo idéntico al de antes
+    (copia,) = (cfg["carpeta"] / "respaldo base Power BI").iterdir()
+    assert copia.read_bytes() == antes
+
+
+def test_repetir_el_paso_no_duplica_ni_reescribe(cfg):
+    base = _base(cfg["base_power_bi"])
+    bol = _un_boletin(cfg)
+    _actualizar(cfg, bol)
+    antes = base.read_bytes()
+    res = _actualizar(cfg, bol)
+    assert (res["base"]["agregadas"], res["base"]["reemplazadas"]) == (0, 0) and base.read_bytes() == antes
+
+
+def test_corregir_el_ultimo_boletin_reemplaza_sus_filas(cfg):
+    base = _base(cfg["base_power_bi"])
+    bol = _un_boletin(cfg, notas=NOTAS + [(105, "Otra", "Semana", "https://b.co/otra")])
+    _actualizar(cfg, bol)
+    _corregir(bol, 101, Tono_IA="Neutro")
+    _corregir(bol, 105, Tono_IA="No aplica", Subtema_IA="Cont relacionado")
+    res = _actualizar(cfg, bol)
+    filas = _hoja(base)
+    assert [(f["ID"], f["IMPACTO"]) for f in filas[4:]] == [(101, "Neutro"), (104, "Neutro")]
+    assert any("Se corrigieron 2 notas" in a and "101" in a and "105" in a for a in res["avisos"])
+    ws = openpyxl.load_workbook(base)["Mes actual"]
+    assert ws.tables["BaseSGB"].ref == "A1:S7" and ws.max_row == 7
+
+
+def test_boletin_con_filas_debajo_o_notas_a_mano_no_se_reemplaza(cfg):
+    base = _base(cfg["base_power_bi"])
+    una = _un_boletin(cfg)
+    _actualizar(cfg, una)
+    seis = _un_boletin(cfg, "6pm", [(302, "Tarde", "Semana", "https://b.co/tarde")], {}, "b.xlsx")
+    _actualizar(cfg, seis)
+    _corregir(una, 104, Tono_IA="Negativo")
+    antes = base.read_bytes()
+    res = _actualizar(cfg, una)
+    assert base.read_bytes() == antes and any("Corrígelas" in a and "104" in a for a in res["avisos"])
+    # una nota puesta a mano al final, con el mismo boletín, tampoco se pierde
+    wb = openpyxl.load_workbook(base)
+    ws = wb["Mes actual"]
+    ws.append([777, None, "A mano"] + [None] * 8 + ["Neutro", "X", None, None, None, datetime.datetime(2026, 12, 31), "6:00 p. m."])
+    wb.save(base)
+    _corregir(seis, 302, Tono_IA="Negativo")
+    res = _actualizar(cfg, seis)
+    assert [f["ID"] for f in _hoja(base)][-2:] == [302, 777]
+    assert any("302" in a and "777" not in a for a in res["avisos"] if "Corrígelas" in a)
+
+
+def test_tipos_de_dato_de_la_base(cfg):
+    """Horas de Excel, fecha como texto y ENLACE con la dirección completa; hoja con filtro y sin tabla."""
+    base = _base(cfg["base_power_bi"], dias=((30, 0),), hora=(datetime.time(13), datetime.time(18)),
+                 fecha=lambda d: d.strftime("%d/%m/%Y"), enlace="https://x.co/1", tabla=False, vacias=0)
+    _actualizar(cfg, _un_boletin(cfg, "6pm"))
+    n = _hoja(base)[1]
+    assert (n["FECHA INFORME"], n["HORA B"]) == ("31/12/2026", datetime.time(18))
+    assert n["ENLACE"] == "https://a.co/colegio#fotos"
+    wb = openpyxl.load_workbook(base)
+    assert wb["Mes actual"].auto_filter.ref == "A1:S4" and wb["Mes actual"]["R3"].number_format == "h:mm AM/PM"
+    libro = zipfile.ZipFile(base).read("xl/workbook.xml").decode()
+    assert "$A$1:$S$4</definedName>" in libro
+
+
+def test_base_recien_vaciada_solo_con_encabezado(cfg):
+    base = _base(cfg["base_power_bi"], dias=(), vacias=0)
+    res = _actualizar(cfg, _un_boletin(cfg))
+    n = _hoja(base)[0]
+    assert (n["ID"], n["FECHA INFORME"], n["HORA B"]) == (101, datetime.datetime(2026, 12, 31), "1:00 p.m.")
+    assert res["base"]["agregadas"] == 2
+
+
+def test_hipervinculos_nuevos_en_la_columna_enlace():
+    datos = io.BytesIO()
+    from pathlib import Path
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        ruta = _base(Path(d) / "b.xlsx")
+        datos = ruta.read_bytes()
+    nota = {"ID Noticia": 9, "Medio": "Radio & TV <1>", "Título": "=no es fórmula \x07", "CPE": 12.5,
+            "Link Nota": A.Enlace("Link", "https://n.co/?a=1&b=\"2\"#z"), "Tono_IA": "Neutro", "Subtema_IA": "T",
+            "FECHA INFORME": datetime.datetime(2026, 12, 31), "HORA B": "1:00 p.m."}
+    r = A.agregar(datos, "b.xlsx", (datetime.date(2026, 12, 31), "1pm"), [nota], {"9"})
+    ws = openpyxl.load_workbook(io.BytesIO(r.datos))["Mes actual"]
+    assert (ws["P6"].value, ws["P6"].hyperlink.target) == ("Link", 'https://n.co/?a=1&b="2"#z')
+    assert (ws["C6"].value, ws["G6"].value, ws["G6"].data_type, ws["I6"].value) == \
+        ("Radio & TV <1>", "=no es fórmula ", "s", 12.5)
+    xml = zipfile.ZipFile(io.BytesIO(r.datos)).read("xl/worksheets/sheet2.xml").decode()
+    assert xml.count("<hyperlinks>") == 1 and xml.index("</dataValidations>") < xml.index("<hyperlinks>") < xml.index("<pageMargins")
+    # sin hipervínculos previos se crea el bloque en el lugar correcto, no dentro del formato condicional
+    sin = _base_sin_enlaces()
+    r = A.agregar(sin, "b.xlsx", (datetime.date(2026, 12, 31), "1pm"),
+                  [dict(nota)], {"9"})
+    xml = zipfile.ZipFile(io.BytesIO(r.datos)).read("xl/worksheets/sheet2.xml").decode()
+    assert xml.index("</dataValidations>") < xml.index("<hyperlinks>") < xml.index("<pageMargins")
+
+
+def _base_sin_enlaces():
+    from pathlib import Path
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        return _base(Path(d) / "b.xlsx", enlace="ver").read_bytes()
+
+
+@pytest.mark.parametrize("caso, mensaje", [("abierto", "está abierto en Excel"), ("contenido", "debajo de la última nota"),
+                                           ("otro", "no tiene ninguna hoja"), ("falta", "No se encuentra"),
+                                           ("bloqueado", "está abierto en Excel"), ("cambio", "Alguien guardó")])
+def test_ante_la_duda_no_toca_la_base(cfg, monkeypatch, caso, mensaje):
+    base = cfg["base_power_bi"]
+    _base(base)
+    bol = _un_boletin(cfg)
+    if caso == "abierto":
+        base.with_name("~$" + base.name).write_bytes(b"x")
+    elif caso == "contenido":
+        wb = openpyxl.load_workbook(base)
+        wb["Mes actual"]["I12"] = "=SUM(I2:I5)"
+        wb.save(base)
+    elif caso == "otro":
+        openpyxl.Workbook().save(base)
+    elif caso == "falta":
+        base.rename(base.with_name("x.xlsx"))
+    elif caso == "bloqueado":
+        monkeypatch.setattr(B.os, "replace", lambda a, b: (_ for _ in ()).throw(PermissionError("x")))
+    elif caso == "cambio":
+        real = A.agregar
+
+        def lento(*a):
+            r = real(*a)
+            _fechar(base, AHORA + datetime.timedelta(minutes=1))
+            return r
+        monkeypatch.setattr(B.base_bi, "agregar", lento)
+    antes = base.read_bytes() if base.exists() else None
+    with pytest.raises(B.ErrorBoletin, match=mensaje):
+        _actualizar(cfg, bol)
+    assert (base.read_bytes() if base.exists() else None) == antes
+    assert not list(base.parent.glob("~tmp_*")) and not list(bol.carpeta.glob("Mensaje_*"))
+
+
+def test_flujo_con_la_skill_y_mensaje(cfg):
+    """Sin clave de API: limpia, la skill deja el consolidado y el txt, y se actualiza la base."""
+    base = _base(cfg["base_power_bi"])
+    _descarga(cfg["entrada"] / "a.xlsx", NOTAS)
+    res = _procesar(cfg)
+    (dossier,) = res["limpios"]
+    bol = res["boletin"]
+    assert dossier.parent == bol.carpeta
+    assert dossier.name.startswith("Dossier_Secretaria_General_de_la_Alcaldia_de_Bogota_")
+    with pytest.raises(B.ErrorBoletin, match="Primero hay que clasificar"):
+        _actualizar(cfg, bol)
+    clasificado, _ = ci.clasificar_xlsx(dossier.read_bytes(), CLIENTE, llamar=Modelo(EXTRA), guia="GUIA")
+    bol.ruta_consolidado().write_bytes(clasificado)
+    bol.txt.write_text("Un tono positivo del 50,0 %, texto de la skill.", encoding="utf-8")
+    res = _actualizar(cfg, bol)
+    assert [f["ID"] for f in _hoja(base)][4:] == [101, 104]
+    assert "texto de la skill" in bol.txt.read_text("utf-8")
+    assert res["mensaje"].read_text("utf-8") == res["texto_mensaje"]
+    bol.txt.write_text("Un tono neutro del 90,0 %.", encoding="utf-8")
+    assert any("no cuadra" in a for a in _actualizar(cfg, bol)["avisos"])
+
+
+def test_mensaje_igual_al_que_se_envia_hoy(tmp_path):
+    bol = B.Boletin(tmp_path, datetime.date(2026, 12, 27), "1pm")
+    assert B.mensaje(bol, "https://ejemplo.co/informe") == (
+        "Buena tarde,\n\nCompartimos el informe del 27 de diciembre 2026, correspondiente al corte de "
+        "jornada 1:00 p.m.\n\nEnlace: https://ejemplo.co/informe\n")
+    assert "6:00 p.m." in B.mensaje(B.Boletin(tmp_path, datetime.date(2026, 1, 1), "6pm"), "")
 
 
 # ---------------------------------------------------------------- reglas de la skill

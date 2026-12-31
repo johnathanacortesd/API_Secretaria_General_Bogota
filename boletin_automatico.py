@@ -1,20 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Boletín de Secretaría General sin abrir la app: un solo comando.
+"""Boletín de Secretaría General sin abrir la app.
 
-Toma los xlsx descargados del programa de monitoreo y deja listo el boletín:
+Dos pasos, con la revisión en el medio:
 
-    entrada/*.xlsx  ->  limpieza (la misma de la app)
-                    ->  clasificación con IA (si hay ANTHROPIC_API_KEY)
-                    ->  consolidado del boletín (DD-MM-AAAA/1pm o 6pm)
-                    ->  Excel acumulado del Power BI, sin Duplicadas ni No aplica
-                        y con el último boletín marcado (acumulado_power_bi.py)
-                    ->  txt de resumen y lista de casos por revisar
+  procesar   último xlsx del programa -> limpieza (la misma de la app)
+                                      -> clasificación con IA (si hay clave de API)
+                                      -> consolidado del boletín, txt y casos por revisar
+  actualizar consolidado revisado     -> filas al final de la base del Power BI,
+                                         sin Duplicadas ni No aplica
+                                      -> mensaje para el correo y WhatsApp
 
 Uso:
-    python boletin_automatico.py 1pm                 procesa lo que haya en entrada
+    python boletin_automatico.py 1pm                 procesa la última descarga
     python boletin_automatico.py 6pm --sin-ia        solo limpia; clasifica la skill
-    python boletin_automatico.py 1pm --actualizar    rehace Excel y txt tras corregir
-                                                     el consolidado a mano
+    python boletin_automatico.py 1pm --actualizar    base del Power BI y mensaje
     python boletin_automatico.py --comparar revisado.xlsx
                                                      mide la IA contra un día ya revisado
 
@@ -29,11 +28,12 @@ import argparse
 import configparser
 import copy
 import datetime
+import glob
 import io
+import json
 import logging
 import os
 import re
-import shutil
 import sys
 import tempfile
 from collections import OrderedDict
@@ -44,7 +44,7 @@ import openpyxl
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 
-import acumulado_power_bi as acumulado
+import base_power_bi as base_bi
 import resumen_boletin as resumen
 from clasificador_ia import NO_APLICA, clasificar_xlsx, llamar_anthropic
 
@@ -52,6 +52,7 @@ RAIZ = Path(__file__).resolve().parent
 CLIENTE_IA = "secretaria"
 PERFIL = "secretaria_general_de_la_alcaldia_de_bogota"
 BOLETINES = ("1pm", "6pm")
+RESPALDOS = 20  # copias de la base que se conservan
 CLASIFICACION = ("Tono_IA", "Subtema_IA", "TIPO", "GÉNERO")
 
 
@@ -86,8 +87,8 @@ def leer_config(ruta: Path) -> dict:
     return {
         "carpeta": base,
         "entrada": carpeta("entrada", base / "entrada"),
-        "patron": (d.get("patron") or "*.xlsx").strip(),
-        "excel_power_bi": carpeta("excel_power_bi", base / "Power BI" / "Base_PowerBI_Secretaria.xlsx"),
+        "base_power_bi": carpeta("base_power_bi"),
+        "enlace": (d.get("enlace") or "").strip(),
         "excluir_analizadas": (d.get("excluir_analizadas") or "si").strip().lower() not in ("no", "false", "0"),
     }
 
@@ -245,6 +246,7 @@ class Boletin:
         self.carpeta = base / f"{fecha:%d-%m-%Y}" / nombre
         self.sufijo = f"Secretaria_General_{fecha:%Y%m%d}_{nombre}"
         self.clave = (fecha, nombre)
+        self.hora = base_bi.HORAS[nombre][0]
 
     def consolidado(self) -> Optional[Path]:
         """El consolidado vigente: la versión más alta (_v2, _v3…) si hay varias."""
@@ -323,12 +325,13 @@ def cuenta(ws, fila, cols) -> bool:
 
 
 def notas_power_bi(bol: Boletin, avisos: list) -> tuple:
-    """Notas de un boletín que van al Power BI: (columnas, [{columna: valor}])."""
+    """([notas que van al Power BI], {IDs de todo el consolidado}). Nota: {columna: valor}."""
     ruta = bol.consolidado()
     _, ws, cols = _abrir(ruta, ruta.name)
-    notas, vistos, sin_tono, otra_hora = [], set(), [], 0
+    notas, vistos, sin_tono, otra_hora, todos = [], set(), [], 0, set()
     for f in _filas_con_id(ws, cols):
         idn = _id(ws.cell(f, cols["ID Noticia"]).value)
+        todos.add(idn)
         if not _texto(ws, f, cols, "Tono_IA") and not _texto(ws, f, cols, "ID duplicada"):
             sin_tono.append(idn)
         if idn in vistos or not cuenta(ws, f, cols):
@@ -339,12 +342,12 @@ def notas_power_bi(bol: Boletin, avisos: list) -> tuple:
             celda = ws.cell(f, c)
             h = celda.hyperlink
             url = ((h.target or "") + (f"#{h.location}" if h.location else "")) if h is not None else ""
-            nota[nombre] = acumulado.Enlace(celda.value, url) if url else celda.value
-        k = acumulado.clave(nota.get("FECHA INFORME"), nota.get("HORA B"))
+            nota[nombre] = base_bi.Enlace(celda.value, url) if url else celda.value
+        k = base_bi.clave(nota.get("FECHA INFORME"), nota.get("HORA B"))
         otra_hora += k is not None and k != bol.clave
-        # El boletín es el del consolidado: si no, al actualizar se repetirían filas.
+        # El boletín es el del consolidado: si no, al repetir el paso se duplicarían filas.
         nota["FECHA INFORME"] = datetime.datetime.combine(bol.fecha, datetime.time())
-        nota["HORA B"] = {"1pm": "1:00 p.m.", "6pm": "6:00 p.m."}[bol.nombre]
+        nota["HORA B"] = bol.hora
         notas.append(nota)
     if sin_tono:
         avisos.append(f"{len(sin_tono)} notas de {ruta.name} no tienen tono y no van al Power BI: "
@@ -352,71 +355,57 @@ def notas_power_bi(bol: Boletin, avisos: list) -> tuple:
     if otra_hora:
         avisos.append(f"{otra_hora} notas de {ruta.name} traen otra FECHA INFORME u HORA B. En el Power BI "
                       f"quedaron en el boletín de ese consolidado ({bol.nombre} del {bol.fecha:%d-%m-%Y}).")
-    columnas = list(cols) + [c for c in ("FECHA INFORME", "HORA B") if c not in cols]
-    return columnas, notas
+    return notas, todos
 
 
-def boletines_en_carpetas(base: Path) -> List[Boletin]:
-    """Todos los boletines que tienen consolidado en las carpetas DD-MM-AAAA."""
-    hallados = []
-    for d in base.iterdir():
-        if d.is_dir() and re.fullmatch(r"\d{2}-\d{2}-\d{4}", d.name):
-            try:
-                fecha = datetime.datetime.strptime(d.name, "%d-%m-%Y").date()
-            except ValueError:
-                continue
-            hallados += [b for b in (Boletin(base, fecha, n) for n in BOLETINES) if b.consolidado()]
-    return hallados
-
-
-def excel_power_bi(cfg: dict, bol: Boletin, avisos: list) -> Optional[dict]:
-    """Actualiza el Excel acumulado. Devuelve {ruta, notas, total, actual}, o None si no se pudo.
-
-    El Excel que ya tenías nunca se modifica: sirve de historia para uno nuevo, al lado,
-    terminado en «_automatico». Desde ahí solo se actualiza el nuevo."""
-    destino = previo = cfg["excel_power_bi"]
-    if destino.exists() and not acumulado.es_propio(destino):
-        destino = destino.with_name(destino.stem + "_automatico" + destino.suffix)
-        if not destino.exists():
-            avisos.append(f"{previo.name} no se tocó: su historia se copió a {destino.name}. "
-                          "Desde ahora conecta el Power BI a ese archivo.")
-        else:
-            previo = destino
+def actualizar_base(cfg: dict, bol: Boletin, avisos: list, ahora: datetime.datetime) -> dict:
+    """Agrega el boletín al final del Excel que lee el Power BI, con copia de respaldo antes."""
+    ruta = cfg["base_power_bi"]
+    if ruta is None:
+        raise ErrorBoletin("Falta «base_power_bi» en boletin_config.ini: la ruta del Excel que lee el Power BI.")
+    if not ruta.exists():
+        raise ErrorBoletin(f"No se encuentra {ruta}. Revisa que la unidad esté conectada.")
+    abierto = (f"{ruta.name} está abierto en Excel, aquí o en otro equipo, o no tienes permiso para escribir en "
+               "esa carpeta. Ciérralo y repite. No se cambió nada.")
+    if ruta.with_name("~$" + ruta.name).exists():
+        raise ErrorBoletin(abierto)
+    notas, todos = notas_power_bi(bol, avisos)
+    if not notas:
+        raise ErrorBoletin(f"El consolidado {bol.nombre} del {bol.fecha:%d-%m-%Y} no tiene notas para el Power BI. "
+                           "¿Ya lo clasificó la skill?")
+    antes = ruta.stat()
     try:
-        base = acumulado.leer_base(previo) if previo.exists() else None
-        # Se refrescan los dos boletines del día y se completan los que falten.
-        ya = acumulado.claves(base)
-        bloques, columnas, faltaban = {}, [], []
-        for b in boletines_en_carpetas(cfg["carpeta"]):
-            if b.fecha == bol.fecha or b.clave not in ya:
-                cols, notas = notas_power_bi(b, avisos)
-                columnas += [c for c in cols if c not in columnas]
-                bloques[b.clave] = notas
-                if notas and b.fecha != bol.fecha:
-                    faltaban.append(f"{b.fecha:%d-%m-%Y} {b.nombre}")
-        nueva, actual, sin_dato = acumulado.unir(base, bloques, columnas,
-                                                   hasta=max(bol.fecha, ahora_bogota().date()))
-        if faltaban:
-            avisos.append("También se agregaron boletines que no estaban en el acumulado: " + ", ".join(faltaban))
-        if sin_dato and not destino.exists():
-            avisos.append("Estas columnas de tu Excel no existen en el consolidado y quedan vacías en las notas "
-                          "nuevas: " + ", ".join(sin_dato))
-        if actual and actual != bol.clave:
-            avisos.append(f"El Power BI muestra el boletín más reciente: {actual[1]} del {actual[0]:%d-%m-%Y}.")
-        datos = acumulado.a_xlsx(nueva)
-        if destino.exists():
-            respaldo = destino.parent / "respaldo" / destino.name
-            respaldo.parent.mkdir(exist_ok=True)
-            shutil.copy2(destino, respaldo)
-        guardar(datos, destino)
-    except (acumulado.ErrorAcumulado, ErrorBoletin) as exc:
-        avisos.append(f"El Excel del Power BI NO se actualizó: {exc}.")
-        return None
-    except PermissionError:
-        avisos.append(f"{destino.name} está abierto en Excel y NO se actualizó. "
-                      "Ciérralo y corre la opción de actualizar.")
-        return None
-    return {"ruta": destino, "notas": len(bloques.get(bol.clave, [])), "total": len(nueva.filas), "actual": actual}
+        datos = ruta.read_bytes()
+        r = base_bi.agregar(datos, ruta.name, bol.clave, notas, todos)
+        avisos += r.avisos
+        if r.datos is not None:
+            respaldos = cfg["carpeta"] / "respaldo base Power BI"
+            respaldos.mkdir(exist_ok=True)
+            (respaldos / f"{ruta.stem}_{ahora:%Y%m%d_%H%M%S}.xlsx").write_bytes(datos)
+            viejos = sorted(respaldos.glob(f"{glob.escape(ruta.stem)}_????????_??????.xlsx"))[:-RESPALDOS]
+            for v in viejos:
+                v.unlink()
+            ahora_mismo = ruta.stat()
+            if (ahora_mismo.st_mtime_ns, ahora_mismo.st_size) != (antes.st_mtime_ns, antes.st_size):
+                raise ErrorBoletin(f"Alguien guardó {ruta.name} mientras se preparaba. Repite el paso. No se cambió nada.")
+            guardar(r.datos, ruta)
+    except base_bi.ErrorBase as exc:
+        raise ErrorBoletin(f"No se cambió la base del Power BI: {exc}.") from exc
+    except PermissionError as exc:
+        raise ErrorBoletin(abierto) from exc
+    return {"ruta": ruta, "notas": len(notas), "agregadas": r.agregadas, "reemplazadas": r.reemplazadas}
+
+
+MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+         "noviembre", "diciembre")
+
+
+def mensaje(bol: Boletin, enlace: str) -> str:
+    """Texto que se envía por correo y WhatsApp."""
+    fecha = f"{bol.fecha.day} de {MESES[bol.fecha.month - 1]} {bol.fecha.year}"
+    texto = ("Buena tarde,\n\n"
+             f"Compartimos el informe del {fecha}, correspondiente al corte de jornada {bol.hora}\n")
+    return texto + (f"\nEnlace: {enlace}\n" if enlace else "")
 
 
 def escribir_txt(consolidado: Path, bol: Boletin, llamar: Optional[Callable], avisos: list) -> Optional[Path]:
@@ -472,14 +461,47 @@ def lista_revision(bol: Boletin, filas: List[dict], momento: datetime.datetime) 
 # ----------------------------------------------------------------------
 # Procesos
 # ----------------------------------------------------------------------
-def buscar_entradas(cfg: dict) -> List[Path]:
-    if not cfg["entrada"].is_dir():
-        cfg["entrada"].mkdir(parents=True, exist_ok=True)
-    hallados = [p for p in cfg["entrada"].glob(cfg["patron"])
-                if p.is_file() and p.suffix.lower() == ".xlsx" and not p.name.startswith("~")]
-    if not hallados:
-        raise ErrorBoletin(f"No hay xlsx nuevos en {cfg['entrada']}. Descarga la información del programa ahí.")
-    return sorted(hallados, key=lambda p: (p.stat().st_mtime, p.name))
+class Registro:
+    """Descargas ya procesadas. La carpeta de entrada es del programa de monitoreo:
+    no se mueve ni se borra nada de ahí, solo se anota lo que ya se usó."""
+
+    def __init__(self, cfg: dict):
+        self.ruta = cfg["carpeta"] / "descargas_procesadas.json"
+        try:
+            self.datos = json.loads(self.ruta.read_text(encoding="utf-8")) if self.ruta.exists() else {}
+        except ValueError:
+            self.datos = {}
+
+    @staticmethod
+    def _clave(p: Path) -> str:
+        e = p.stat()
+        return f"{p.name}|{e.st_size}|{e.st_mtime_ns}"
+
+    def __contains__(self, p: Path) -> bool:
+        return self._clave(p) in self.datos
+
+    def anotar(self, p: Path, bol: Boletin) -> None:
+        self.datos[self._clave(p)] = f"{bol.fecha:%d-%m-%Y} {bol.nombre}"
+        guardar(json.dumps(self.datos, ensure_ascii=False, indent=1), self.ruta)
+
+
+def ultima_descarga(cfg: dict, hoy: datetime.date) -> tuple:
+    """(el xlsx más reciente de hoy sin procesar, los demás de hoy sin procesar)."""
+    carpeta = cfg["entrada"]
+    if not carpeta.is_dir():
+        raise ErrorBoletin(f"No se encuentra la carpeta de descargas {carpeta}. ¿Es el equipo correcto?")
+    registro = Registro(cfg)
+
+    def dia(p):
+        return datetime.date.fromtimestamp(p.stat().st_mtime)
+    todos = sorted((p for p in carpeta.glob("*.xlsx") if p.is_file() and not p.name.startswith("~")),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    nuevos = [p for p in todos if dia(p) == hoy and p not in registro]
+    if not nuevos:
+        ultimo = f" El último es {todos[0].name}, del {dia(todos[0]):%d-%m-%Y}." if todos else ""
+        raise ErrorBoletin(f"No hay descargas de hoy sin procesar en {carpeta}.{ultimo} "
+                           "Genera el xlsx en el programa y repite.")
+    return nuevos[0], nuevos[1:]
 
 
 def _leer_entrada(ruta: Path) -> bytes:
@@ -495,22 +517,10 @@ def _leer_entrada(ruta: Path) -> bytes:
     return datos
 
 
-def _archivar(ruta: Path, cfg: dict, momento: datetime.datetime) -> None:
-    """Mueve la entrada ya procesada a entrada/procesados (nunca se borra)."""
-    if ruta.parent.resolve() != cfg["entrada"].resolve():
-        return
-    carpeta = cfg["entrada"] / "procesados"
-    carpeta.mkdir(exist_ok=True)
-    destino = carpeta / ruta.name
-    if destino.exists():
-        destino = carpeta / f"{ruta.stem}_{momento:%Y%m%d_%H%M%S}{ruta.suffix}"
-    shutil.move(str(ruta), str(destino))
-
-
 def procesar(cfg: dict, nombre: str, *, entradas: Optional[List[Path]] = None, llamar: Optional[Callable] = None,
              mapas=({}, {}), ids_analizados=None, ahora: Optional[datetime.datetime] = None,
              decir: Callable[[str], None] = print) -> dict:
-    """Procesa los xlsx de entrada en el boletín `nombre` (1pm/6pm) de hoy.
+    """Procesa la última descarga del programa en el boletín `nombre` (1pm/6pm) de hoy.
 
     Con `llamar` (modelo) clasifica y consolida. Sin él, deja el dossier limpio en la
     carpeta del boletín para que lo clasifique la skill."""
@@ -522,10 +532,16 @@ def procesar(cfg: dict, nombre: str, *, entradas: Optional[List[Path]] = None, l
     hora = limpieza["hora_boletin_manana" if nombre == "1pm" else "hora_boletin_tarde"]
     res = {"boletin": bol, "avisos": [], "agregadas": 0, "omitidas_id": 0, "ya_analizadas": 0,
            "duplicadas": 0, "no_aplica": 0, "dudosas": 0, "limpios": [], "pendientes": []}
-    avisos, revisar = res["avisos"], []
+    avisos, revisar, registro = res["avisos"], [], Registro(cfg)
+    if not entradas:
+        ultima, otras = ultima_descarga(cfg, ahora.date())
+        entradas = [ultima]
+        if otras:
+            avisos.append("Hay otras descargas de hoy sin procesar: " + ", ".join(p.name for p in otras)
+                          + ". Si también son de este boletín, repite la misma opción.")
 
     try:
-        for ruta in entradas or buscar_entradas(cfg):
+        for ruta in entradas:
             decir(f"\n{ruta.name}: limpiando…")
             limpio = process_dossier(io.BytesIO(_leer_entrada(ruta)), *mapas, ai_config=limpieza)
             res["ya_analizadas"] += limpio["omitidas_analizadas"]
@@ -533,7 +549,7 @@ def procesar(cfg: dict, nombre: str, *, entradas: Optional[List[Path]] = None, l
                 avisos.append("Medios sin región en la hoja de Google: " + ", ".join(limpio["medios_sin_mapear"]))
             if not limpio["total_rows"]:
                 decir("  Todas sus notas ya estaban analizadas.")
-                _archivar(ruta, cfg, ahora)
+                registro.anotar(ruta, bol)
                 continue
             datos = fijar_boletin(limpio["output_data"], bol.fecha, hora)
 
@@ -545,7 +561,7 @@ def procesar(cfg: dict, nombre: str, *, entradas: Optional[List[Path]] = None, l
                     n += 1
                 guardar(datos, destino)
                 res["limpios"].append(destino)
-                _archivar(ruta, cfg, ahora)
+                registro.anotar(ruta, bol)
                 continue
 
             del_dia = [p for p in (otro.consolidado(), bol.consolidado()) if p]
@@ -592,27 +608,44 @@ def procesar(cfg: dict, nombre: str, *, entradas: Optional[List[Path]] = None, l
             if sin_clasificar:
                 res["pendientes"] += sin_clasificar
                 avisos.append(f"El modelo no devolvió {len(sin_clasificar)} notas de {ruta.name} "
-                              f"({', '.join(sin_clasificar[:10])}). El archivo sigue en entrada: vuelve a correr "
-                              "la misma opción y solo se clasificarán esas.")
+                              f"({', '.join(sin_clasificar[:10])}). Repite la misma opción y solo se "
+                              "clasificarán esas.")
             else:
-                _archivar(ruta, cfg, ahora)
+                registro.anotar(ruta, bol)
     finally:
         # Aunque falle un archivo, queda la lista de lo que ya entró al consolidado.
         res["no_aplica"] = sum(x["Qué revisar"].startswith("No aplica") for x in revisar)
         res["dudosas"] = len(revisar) - res["no_aplica"]
         res["revisar"] = lista_revision(bol, revisar, ahora)
     if llamar is not None and bol.consolidado():
-        res.update(generar_salidas(cfg, bol, llamar, avisos))
+        res["consolidado"] = bol.consolidado()
+        res["txt"] = escribir_txt(bol.consolidado(), bol, llamar, avisos)
     return res
 
 
-def generar_salidas(cfg: dict, bol: Boletin, llamar: Optional[Callable], avisos: list) -> dict:
-    consolidado = bol.consolidado()
-    if consolidado is None:
-        raise ErrorBoletin(f"No hay consolidado en {bol.carpeta}.")
-    return {"consolidado": consolidado,
-            "power_bi": excel_power_bi(cfg, bol, avisos),
-            "txt": escribir_txt(consolidado, bol, llamar, avisos)}
+def actualizar(cfg: dict, bol: Boletin, llamar: Optional[Callable] = None,
+               ahora: Optional[datetime.datetime] = None) -> dict:
+    """Lleva el consolidado ya revisado a la base del Power BI y prepara el mensaje."""
+    ahora = ahora or ahora_bogota()
+    res = {"boletin": bol, "avisos": [], "limpios": []}
+    avisos = res["avisos"]
+    if bol.consolidado() is None:
+        raise ErrorBoletin(f"No hay consolidado en {bol.carpeta}. Primero hay que clasificar el boletín.")
+    res["consolidado"] = bol.consolidado()
+    res["base"] = actualizar_base(cfg, bol, avisos, ahora)
+    otro = Boletin(cfg["carpeta"], bol.fecha, "1pm")
+    if bol.nombre == "6pm" and otro.consolidado():
+        # Aviso útil a las 6: el boletín de la 1 p.m. se quedó sin llevar a la base.
+        base = base_bi.claves(cfg["base_power_bi"])
+        if otro.clave not in base:
+            avisos.append("El boletín de la 1 p.m. de este día tiene consolidado, pero no está en la base.")
+    res["txt"] = escribir_txt(bol.consolidado(), bol, llamar, avisos)
+    if not cfg["enlace"]:
+        avisos.append("Falta «enlace» en boletin_config.ini: el mensaje sale sin el enlace del informe.")
+    res["mensaje"] = bol.carpeta / f"Mensaje_{bol.sufijo}.txt"
+    res["texto_mensaje"] = mensaje(bol, cfg["enlace"])
+    guardar(res["texto_mensaje"], res["mensaje"])
+    return res
 
 
 def comparar(revisado: Path, llamar: Callable, decir: Callable[[str], None] = print) -> dict:
@@ -665,29 +698,36 @@ def _informe(res: dict) -> None:
         print(f"Omitidas: {res['omitidas_id']} ya estaban en el consolidado, {res['ya_analizadas']} en la hoja de Google")
     if res.get("consolidado"):
         print(f"Consolidado: {res['consolidado']}")
-    if res.get("power_bi"):
-        bi = res["power_bi"]
-        print(f"Excel del Power BI: {bi['notas']} notas de este boletín, {bi['total']} en total: {bi['ruta']}")
+    if res.get("base"):
+        bi = res["base"]
+        hecho = (f"{bi['agregadas']} notas agregadas al final" + (" y el boletín corregido" if bi["reemplazadas"] else "")
+                 if bi["agregadas"] or bi["reemplazadas"] else "ya estaba al día")
+        print(f"Base del Power BI: {hecho} ({bi['notas']} notas en este boletín): {bi['ruta']}")
     if res.get("txt"):
         print(f"Resumen: {res['txt']}")
     if res.get("revisar"):
         print(f"\nPOR REVISAR ({res['dudosas']} dudosas, {res['no_aplica']} no aplica): {res['revisar']}")
-        print("Si corriges algo, hazlo en el consolidado y corre la opción de actualizar.")
+        print("Corrige en el consolidado y guárdalo.")
+    if "agregadas" in res and res.get("consolidado"):
+        print("\nCuando esté revisado, elige la opción de actualizar para llevarlo al Power BI.")
     for p in res["limpios"]:
         print(f"Dossier limpio: {p}")
     if res["limpios"]:
         print("Falta clasificar: corre la skill de Secretaría y después la opción de actualizar.")
     for a in res["avisos"]:
         print(f"AVISO: {a}")
+    if res.get("mensaje"):
+        print("\nFalta en Power BI: Actualizar, exportar el PDF y Publicar (reemplazar el que ya existe).")
+        print(f"Mensaje para el correo y WhatsApp ({res['mensaje']}):\n\n{res['texto_mensaje']}")
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Boletín de Secretaría General en un solo paso.")
     ap.add_argument("boletin", nargs="?", choices=BOLETINES)
     ap.add_argument("--sin-ia", action="store_true", help="solo limpia; la clasificación la hace la skill")
-    ap.add_argument("--actualizar", action="store_true", help="rehace el Excel del Power BI y el txt")
+    ap.add_argument("--actualizar", action="store_true", help="lleva el consolidado a la base del Power BI y prepara el mensaje")
     ap.add_argument("--fecha", help="con --actualizar: día del boletín, DD-MM-AAAA (por defecto, hoy)")
-    ap.add_argument("--archivo", nargs="+", type=Path, help="xlsx a procesar, en vez de la carpeta entrada")
+    ap.add_argument("--archivo", nargs="+", type=Path, help="xlsx a procesar, en vez de la última descarga")
     ap.add_argument("--comparar", type=Path, metavar="REVISADO", help="mide la IA contra un consolidado revisado")
     ap.add_argument("--config", type=Path, default=RAIZ / "boletin_config.ini")
     a = ap.parse_args(argv)
@@ -722,13 +762,13 @@ def main(argv=None) -> int:
                 fecha = (datetime.datetime.strptime(a.fecha, "%d-%m-%Y") if a.fecha else ahora_bogota()).date()
             except ValueError as exc:
                 raise ErrorBoletin("La fecha va como DD-MM-AAAA, por ejemplo 31-12-2026.") from exc
-            res = {"boletin": Boletin(cfg["carpeta"], fecha, a.boletin), "avisos": [], "limpios": []}
-            res.update(generar_salidas(cfg, res["boletin"], llamar, res["avisos"]))
+            res = actualizar(cfg, Boletin(cfg["carpeta"], fecha, a.boletin), llamar)
         else:
             for p in a.archivo or []:
                 if not p.exists():
                     raise ErrorBoletin(f"No existe {p}.")
-            entradas = a.archivo or buscar_entradas(cfg)
+            if not a.archivo:
+                ultima_descarga(cfg, ahora_bogota().date())  # si no hay nada nuevo, avisa antes de leer Google
             if llamar is None and not a.sin_ia:
                 print("Sin ANTHROPIC_API_KEY: solo se hace la limpieza; la clasificación queda para la skill.")
             mapas = (leer_mapa(secretos["REGIONES_CSV_URL"], "REGIONES_CSV_URL"),
@@ -737,15 +777,15 @@ def main(argv=None) -> int:
             if cfg["excluir_analizadas"]:
                 from pipeline import cargar_ids_analizados_desde_sheets
                 ids = cargar_ids_analizados_desde_sheets()
-            res = procesar(cfg, a.boletin, entradas=entradas, llamar=llamar, mapas=mapas, ids_analizados=ids)
+            res = procesar(cfg, a.boletin, entradas=a.archivo, llamar=llamar, mapas=mapas, ids_analizados=ids)
         _informe(res)
-        return 1 if res.get("pendientes") or ("power_bi" in res and res["power_bi"] is None) else 0
+        return 1 if res.get("pendientes") else 0
     except ErrorBoletin as exc:
         print(f"\nERROR: {exc}")
         return 2
     except Exception as exc:
         print(f"\nERROR: {type(exc).__name__}: {exc}")
-        print("No se cambió ningún archivo a medias. Lo que faltó sigue en la carpeta de entrada: puedes volver a correr.")
+        print("Ningún archivo quedó a medias: puedes repetir la misma opción.")
         return 3
 
 

@@ -1,18 +1,26 @@
-# Boletín de Secretaría en un solo paso
+# Boletín de Secretaría en dos pasos
 
-`boletin.bat` hace lo que hoy haces a mano entre la descarga y el Power BI:
+`boletin.bat` hace lo que hoy haces a mano entre la descarga y el Power BI.
 
-1. Limpia el xlsx, igual que la app.
-2. Clasifica las notas con IA, si pusiste una clave de API.
-3. Agrega las notas al consolidado de la 1 p.m. o de las 6 p.m., en las carpetas de siempre.
-4. Agrega las notas al Excel acumulado del Power BI, sin Duplicadas ni No aplica, y marca el boletín actual.
-5. Escribe el txt de resumen y una lista de casos por revisar.
+**Paso 1, procesar (opciones 1 y 2)**
 
-## Instalar (una sola vez, en tu equipo)
+1. Toma el xlsx más reciente de hoy en la carpeta del programa. De esa carpeta solo lee.
+2. Lo limpia, igual que la app.
+3. Con clave de API, lo clasifica y lo agrega al consolidado. Sin clave, deja el dossier limpio en la carpeta del boletín para la skill.
+
+**Paso 2, pasar a la base (opciones 3 y 4)**
+
+1. Toma el consolidado revisado de ese boletín.
+2. Agrega sus notas al final de la base (el Excel que lee el Power BI), sin Duplicadas ni No aplica.
+3. Escribe el mensaje del correo y WhatsApp, con la fecha, la hora y el enlace.
+
+## Instalar (una sola vez)
+
+Instálalo en un equipo que vea las dos carpetas: la del programa y la de la base del Power BI.
 
 1. Instala **Python 3.13** desde python.org. Las versiones más nuevas no sirven con los paquetes de la app.
 2. Descarga este repositorio en una carpeta fija.
-3. Copia `boletin_config.ejemplo.ini`, ponle el nombre `boletin_config.ini` y escribe la ruta de tu carpeta `secretaria bogota`.
+3. Copia `boletin_config.ejemplo.ini`, ponle el nombre `boletin_config.ini` y revisa las rutas y el enlace.
 4. Crea la carpeta `.streamlit` y dentro el archivo `secrets.toml`, con los mismos valores que ya usa la app:
 
    ```toml
@@ -25,51 +33,55 @@
 
 `boletin_config.ini` y `secrets.toml` se quedan en tu equipo: git los ignora.
 
-## Usar cada día
+## Usar en cada boletín
 
-**Con clave de API**
-
-1. Deja el xlsx del programa en `secretaria bogota\entrada`.
+1. Genera el xlsx en el programa.
 2. Abre `boletin.bat` y elige 1 (1 p.m.) o 2 (6 p.m.).
-3. Abre la lista de `por revisar`. Si corriges algo, hazlo en el consolidado, guárdalo y elige 3 o 4.
-4. En Power BI, pulsa **Actualizar** y exporta el PDF.
-
-**Sin clave de API**
-
-1. Deja el xlsx en `entrada` y elige 1 o 2. Queda el dossier limpio en la carpeta del boletín.
-2. Corre la skill de Secretaría, como siempre.
-3. Elige 3 (1 p.m.) o 4 (6 p.m.): toma el consolidado de la skill y lo suma al Excel del Power BI.
-4. En Power BI, pulsa **Actualizar** y exporta el PDF.
+3. Sin clave de API, corre la skill, como hoy. Con clave, abre la lista de `por revisar` y corrige en el consolidado.
+4. Cierra la base si está abierta en Excel, y elige 3 o 4.
+5. En Power BI: **Actualizar**, exporta el PDF y **Publicar**.
+6. Copia el mensaje que quedó en pantalla y envíalo con el PDF.
 
 El boletín es el que eliges, no el de la hora del reloj. Puedes correr el de la 1 p.m. a la 1:10.
 
-## Conectar el Power BI (una sola vez)
+## Cómo cuida la base
 
-El Excel del Power BI **acumula** todos los boletines. Cada nota lleva su `FECHA INFORME`, su `HORA B` y una columna nueva, **`Boletín actual`**, que dice `Sí` solo en las notas del último boletín.
+- **Solo agrega filas al final.** El resto del archivo queda igual: otras hojas, formatos, filtros y las notas anteriores. Si las notas están en una tabla de Excel, la tabla se extiende.
+- **Los encabezados de la base mandan.** Cada dato entra por el nombre de su columna: `IMPACTO` es el tono y `TEMA` es el subtema. Si una columna que venías llenando queda vacía, avisa cuál.
+- **No repite.** Si eliges 3 o 4 dos veces, la segunda no agrega nada. Una nota que ya está en otro boletín tampoco se repite.
+- **Correcciones.** Corrige en el consolidado y elige 3 o 4 otra vez. Si ese boletín es el último de la base, se reemplazan sus filas. Si ya hay otras debajo, no las toca y te dice qué notas corregir a mano.
+- **Respaldo.** Antes de cada cambio guarda una copia en `secretaria bogota\respaldo base Power BI`. Conserva las últimas 20.
+- **Ante la duda, se detiene.** Si la base está abierta, si hay algo escrito debajo de la última nota o si no encuentra `ID`, `FECHA INFORME` y `HORA B`, no escribe nada y te dice por qué.
 
-1. En `boletin_config.ini`, pon en `excel_power_bi` la ruta del Excel acumulado que usas hoy.
-2. Corre un boletín. Tu Excel no se toca: el script copia su historia a otro archivo, al lado, terminado en `_automatico`. Conserva los encabezados, el nombre de la hoja y el de la tabla.
-3. Haz una copia del `.pbix`. En Power BI Desktop: **Transformar datos → Configuración de origen de datos → Cambiar origen** y elige el archivo `_automatico`.
-4. Pulsa **Actualizar**. En el panel **Filtros**, arrastra `Boletín actual` a **Filtros de todas las páginas** y marca `Sí`. Si una página muestra la evolución de varios días, pon el filtro solo en las demás páginas.
-5. Si tienes segmentadores de fecha u hora, déjalos sin selección o quítalos.
-6. Para el título con el día y la hora, crea esta medida y ponla en una tarjeta. Cambia `Tabla` por el nombre de tu tabla:
+- **Otras hojas con fórmulas o tablas dinámicas** solo se recalculan al abrir la base en Excel. Si el Power BI las lee, ábrela, actualízalas y guárdala antes de seguir.
 
-   ```
-   Título boletín =
-   "Boletín del " & FORMAT(MAX(Tabla[FECHA INFORME]), "dd/MM/yyyy")
-       & " · " & SELECTEDVALUE(Tabla[HORA B])
-   ```
+## Mostrar solo el boletín actual
 
-Desde ahí, en cada boletín solo pulsas **Actualizar** y exportas el PDF: el informe pasa solo de la 1 p.m. a las 6 p.m. y al día siguiente.
+Si hoy eliges la fecha y la hora a mano en Power BI, esta columna lo hace por ti. En **Modelado → Nueva columna**, cambia `Tabla` por el nombre de tu tabla:
 
-Cosas que conviene saber:
+```
+Boletín actual =
+VAR dia = MAX(Tabla[FECHA INFORME])
+VAR hora = MAXX(FILTER(Tabla, Tabla[FECHA INFORME] = dia), Tabla[HORA B])
+RETURN IF(Tabla[FECHA INFORME] = dia && Tabla[HORA B] = hora, "Sí", "No")
+```
 
-- Trabaja solo con el archivo `_automatico`. Lo que pegues a mano en el anterior ya no llega al informe.
-- Las correcciones van en el consolidado. Después elige 3 o 4: se reemplazan solo las notas de ese boletín.
-- Si a un día le falta un boletín en el Excel y su consolidado está en las carpetas, se agrega solo.
-- Para ver un boletín anterior, quita el filtro `Boletín actual` y elige la fecha y la hora.
-- Se guardan valores, no hipervínculos. En `ENLACE` queda la dirección completa.
-- La versión anterior del Excel queda en la carpeta `respaldo`.
+Después arrastra `Boletín actual` a **Filtros de todas las páginas**, marca `Sí` y quita la selección de fecha y hora. `FECHA INFORME` debe ser de tipo Fecha. Pruébalo primero en una copia del `.pbix`.
+
+Para el título con el día y la hora, crea esta medida y ponla en una tarjeta:
+
+```
+Título boletín =
+FORMAT(MAX(Tabla[FECHA INFORME]), "dd/MM/yyyy") & " · " & SELECTEDVALUE(Tabla[HORA B])
+```
+
+## El enlace fijo
+
+El enlace se mantiene si publicas siempre **el mismo archivo, con el mismo nombre y en la misma área de trabajo**, y aceptas **reemplazar** el que ya existe. Si lo publicas con otro nombre, se crea otro informe y el enlace sigue mostrando el viejo.
+
+Si el enlace viene de **Publicar en la web**, Microsoft avisa que los cambios pueden tardar cerca de una hora en verse. Antes de enviar el mensaje, abre el enlace en una ventana de incógnito y comprueba la fecha y la hora.
+
+Fuentes: [Publicar en la web](https://learn.microsoft.com/en-us/power-bi/collaborate-share/service-publish-to-web) y [ejemplo de Microsoft](https://learn.microsoft.com/en-gb/power-bi/create-reports/sample-covid-19-us).
 
 ## Antes de confiar en la IA
 
@@ -91,9 +103,9 @@ Dice en qué porcentaje coincide y deja un Excel con cada diferencia. No cambia 
 
 | Mensaje | Qué hacer |
 |---|---|
-| «estaba abierto en Excel: las notas quedaron en …_v2» | Sigue en el `_v2` y cierra el anterior sin guardar. |
-| «NO se actualizó» el Excel del Power BI | Ciérralo y elige 3 o 4. |
+| «No hay descargas de hoy sin procesar» | Genera el xlsx en el programa. Para usar uno de otro día: `boletin.bat 1pm --archivo "C:\ruta\archivo.xlsx"`. |
+| «Hay otras descargas de hoy sin procesar» | Si también son de este boletín, repite la opción. Si no, ignora el aviso. |
+| «está abierto en Excel, aquí o en otro equipo» | Ciérralo y elige 3 o 4 otra vez. |
+| «No se encuentra» la base o la carpeta | Conecta la unidad o la VPN. |
 | «El modelo no devolvió N notas» | Elige otra vez 1 o 2: solo se clasifican esas. |
-| Cualquier ERROR | El xlsx sigue en `entrada`: corrige y vuelve a correr. No se repiten notas. |
-
-Los xlsx procesados quedan en `entrada\procesados`.
+| Faltó pasar un boletín de otro día | `boletin.bat 6pm --actualizar --fecha 30-12-2026` |
