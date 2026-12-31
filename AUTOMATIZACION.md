@@ -5,7 +5,7 @@
 1. Limpia el xlsx, igual que la app.
 2. Clasifica las notas con IA, si pusiste una clave de API.
 3. Agrega las notas al consolidado de la 1 p.m. o de las 6 p.m., en las carpetas de siempre.
-4. Escribe el Excel del Power BI, sin Duplicadas ni No aplica.
+4. Agrega las notas al Excel acumulado del Power BI, sin Duplicadas ni No aplica, y marca el boletín actual.
 5. Escribe el txt de resumen y una lista de casos por revisar.
 
 ## Instalar (una sola vez, en tu equipo)
@@ -32,23 +32,44 @@
 1. Deja el xlsx del programa en `secretaria bogota\entrada`.
 2. Abre `boletin.bat` y elige 1 (1 p.m.) o 2 (6 p.m.).
 3. Abre la lista de `por revisar`. Si corriges algo, hazlo en el consolidado, guárdalo y elige 3 o 4.
-4. Actualiza el Power BI.
+4. En Power BI, pulsa **Actualizar** y exporta el PDF.
 
 **Sin clave de API**
 
 1. Deja el xlsx en `entrada` y elige 1 o 2. Queda el dossier limpio en la carpeta del boletín.
 2. Corre la skill de Secretaría, como siempre.
-3. Elige 3 o 4 para sacar el Excel del Power BI.
+3. Elige 3 (1 p.m.) o 4 (6 p.m.): toma el consolidado de la skill y lo suma al Excel del Power BI.
+4. En Power BI, pulsa **Actualizar** y exporta el PDF.
 
 El boletín es el que eliges, no el de la hora del reloj. Puedes correr el de la 1 p.m. a la 1:10.
 
 ## Conectar el Power BI (una sola vez)
 
-El Excel queda en `secretaria bogota\Power BI\Base_PowerBI_Secretaria.xlsx` y se reemplaza en cada boletín con las notas de ese boletín. La hoja se llama `Resultado`.
+El Excel del Power BI **acumula** todos los boletines. Cada nota lleva su `FECHA INFORME`, su `HORA B` y una columna nueva, **`Boletín actual`**, que dice `Sí` solo en las notas del último boletín.
 
-En Power BI Desktop: **Transformar datos → Configuración de origen de datos → Cambiar origen** y elige ese archivo. Haz antes una copia del `.pbix`. Si tu informe acumula varios días o usa otro nombre de hoja, no lo conectes todavía: hay que ajustar el script.
+1. En `boletin_config.ini`, pon en `excel_power_bi` la ruta del Excel acumulado que usas hoy.
+2. Corre un boletín. Tu Excel no se toca: el script copia su historia a otro archivo, al lado, terminado en `_automatico`. Conserva los encabezados, el nombre de la hoja y el de la tabla.
+3. Haz una copia del `.pbix`. En Power BI Desktop: **Transformar datos → Configuración de origen de datos → Cambiar origen** y elige el archivo `_automatico`.
+4. Pulsa **Actualizar**. En el panel **Filtros**, arrastra `Boletín actual` a **Filtros de todas las páginas** y marca `Sí`. Si una página muestra la evolución de varios días, pon el filtro solo en las demás páginas.
+5. Si tienes segmentadores de fecha u hora, déjalos sin selección o quítalos.
+6. Para el título con el día y la hora, crea esta medida y ponla en una tarjeta. Cambia `Tabla` por el nombre de tu tabla:
 
-Si `excel_power_bi` apunta a un Excel que ya tenías, el script no lo toca y escribe otro terminado en `_automatico`.
+   ```
+   Título boletín =
+   "Boletín del " & FORMAT(MAX(Tabla[FECHA INFORME]), "dd/MM/yyyy")
+       & " · " & SELECTEDVALUE(Tabla[HORA B])
+   ```
+
+Desde ahí, en cada boletín solo pulsas **Actualizar** y exportas el PDF: el informe pasa solo de la 1 p.m. a las 6 p.m. y al día siguiente.
+
+Cosas que conviene saber:
+
+- Trabaja solo con el archivo `_automatico`. Lo que pegues a mano en el anterior ya no llega al informe.
+- Las correcciones van en el consolidado. Después elige 3 o 4: se reemplazan solo las notas de ese boletín.
+- Si a un día le falta un boletín en el Excel y su consolidado está en las carpetas, se agrega solo.
+- Para ver un boletín anterior, quita el filtro `Boletín actual` y elige la fecha y la hora.
+- Se guardan valores, no hipervínculos. En `ENLACE` queda la dirección completa.
+- La versión anterior del Excel queda en la carpeta `respaldo`.
 
 ## Antes de confiar en la IA
 

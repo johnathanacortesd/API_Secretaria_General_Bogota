@@ -6,7 +6,8 @@ Toma los xlsx descargados del programa de monitoreo y deja listo el boletín:
     entrada/*.xlsx  ->  limpieza (la misma de la app)
                     ->  clasificación con IA (si hay ANTHROPIC_API_KEY)
                     ->  consolidado del boletín (DD-MM-AAAA/1pm o 6pm)
-                    ->  Excel del Power BI, sin Duplicadas ni No aplica
+                    ->  Excel acumulado del Power BI, sin Duplicadas ni No aplica
+                        y con el último boletín marcado (acumulado_power_bi.py)
                     ->  txt de resumen y lista de casos por revisar
 
 Uso:
@@ -43,6 +44,7 @@ import openpyxl
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 
+import acumulado_power_bi as acumulado
 import resumen_boletin as resumen
 from clasificador_ia import NO_APLICA, clasificar_xlsx, llamar_anthropic
 
@@ -51,9 +53,6 @@ CLIENTE_IA = "secretaria"
 PERFIL = "secretaria_general_de_la_alcaldia_de_bogota"
 BOLETINES = ("1pm", "6pm")
 CLASIFICACION = ("Tono_IA", "Subtema_IA", "TIPO", "GÉNERO")
-# Marca de los Excel del Power BI hechos por este script: un archivo que ya
-# existía y no la tiene es del usuario, y no se sobrescribe.
-AUTOR = "boletin_automatico"
 
 
 class ErrorBoletin(Exception):
@@ -245,6 +244,7 @@ class Boletin:
         self.fecha, self.nombre = fecha, nombre
         self.carpeta = base / f"{fecha:%d-%m-%Y}" / nombre
         self.sufijo = f"Secretaria_General_{fecha:%Y%m%d}_{nombre}"
+        self.clave = (fecha, nombre)
 
     def consolidado(self) -> Optional[Path]:
         """El consolidado vigente: la versión más alta (_v2, _v3…) si hay varias."""
@@ -322,43 +322,101 @@ def cuenta(ws, fila, cols) -> bool:
             and _texto(ws, fila, cols, "Tono_IA").lower() not in resumen.NO_CUENTA)
 
 
-def excel_power_bi(consolidado: Path, destino: Path, avisos: list) -> Optional[tuple]:
-    """Escribe el Excel del Power BI. Devuelve (ruta, notas) o None si está abierto."""
-    _, ws, cols = _abrir(consolidado, consolidado.name)
-    todas = _filas_con_id(ws, cols)
-    filas, vistos = [], set()
-    for f in todas:
+def notas_power_bi(bol: Boletin, avisos: list) -> tuple:
+    """Notas de un boletín que van al Power BI: (columnas, [{columna: valor}])."""
+    ruta = bol.consolidado()
+    _, ws, cols = _abrir(ruta, ruta.name)
+    notas, vistos, sin_tono, otra_hora = [], set(), [], 0
+    for f in _filas_con_id(ws, cols):
         idn = _id(ws.cell(f, cols["ID Noticia"]).value)
-        if idn not in vistos and cuenta(ws, f, cols):
-            filas.append(f)
-            vistos.add(idn)
-    sin_tono = [_texto(ws, f, cols, "ID Noticia") for f in todas
-                if not _texto(ws, f, cols, "Tono_IA") and not _texto(ws, f, cols, "ID duplicada")]
+        if not _texto(ws, f, cols, "Tono_IA") and not _texto(ws, f, cols, "ID duplicada"):
+            sin_tono.append(idn)
+        if idn in vistos or not cuenta(ws, f, cols):
+            continue
+        vistos.add(idn)
+        nota = {}
+        for nombre, c in cols.items():
+            celda = ws.cell(f, c)
+            h = celda.hyperlink
+            url = ((h.target or "") + (f"#{h.location}" if h.location else "")) if h is not None else ""
+            nota[nombre] = acumulado.Enlace(celda.value, url) if url else celda.value
+        k = acumulado.clave(nota.get("FECHA INFORME"), nota.get("HORA B"))
+        otra_hora += k is not None and k != bol.clave
+        # El boletín es el del consolidado: si no, al actualizar se repetirían filas.
+        nota["FECHA INFORME"] = datetime.datetime.combine(bol.fecha, datetime.time())
+        nota["HORA B"] = {"1pm": "1:00 p.m.", "6pm": "6:00 p.m."}[bol.nombre]
+        notas.append(nota)
     if sin_tono:
-        avisos.append(f"{len(sin_tono)} notas del consolidado no tienen tono y no van al Power BI: "
+        avisos.append(f"{len(sin_tono)} notas de {ruta.name} no tienen tono y no van al Power BI: "
                       + ", ".join(sin_tono[:10]) + ("…" if len(sin_tono) > 10 else ""))
-    if destino.exists():
-        try:
-            previo = openpyxl.load_workbook(destino, read_only=True)
-            autor = previo.properties.creator
-            previo.close()
-        except Exception:
-            autor = None
-        if autor != AUTOR:
-            propio = destino.with_name(destino.stem + "_automatico" + destino.suffix)
-            avisos.append(f"{destino.name} no lo creó este script, así que no se tocó. "
-                          f"Las notas quedaron en {propio.name}.")
-            destino = propio
-    wb, ws_bi = libro_nuevo(ws)
-    wb.properties.creator = AUTOR
-    copiar_filas(ws, filas, ws_bi)
+    if otra_hora:
+        avisos.append(f"{otra_hora} notas de {ruta.name} traen otra FECHA INFORME u HORA B. En el Power BI "
+                      f"quedaron en el boletín de ese consolidado ({bol.nombre} del {bol.fecha:%d-%m-%Y}).")
+    columnas = list(cols) + [c for c in ("FECHA INFORME", "HORA B") if c not in cols]
+    return columnas, notas
+
+
+def boletines_en_carpetas(base: Path) -> List[Boletin]:
+    """Todos los boletines que tienen consolidado en las carpetas DD-MM-AAAA."""
+    hallados = []
+    for d in base.iterdir():
+        if d.is_dir() and re.fullmatch(r"\d{2}-\d{2}-\d{4}", d.name):
+            try:
+                fecha = datetime.datetime.strptime(d.name, "%d-%m-%Y").date()
+            except ValueError:
+                continue
+            hallados += [b for b in (Boletin(base, fecha, n) for n in BOLETINES) if b.consolidado()]
+    return hallados
+
+
+def excel_power_bi(cfg: dict, bol: Boletin, avisos: list) -> Optional[dict]:
+    """Actualiza el Excel acumulado. Devuelve {ruta, notas, total, actual}, o None si no se pudo.
+
+    El Excel que ya tenías nunca se modifica: sirve de historia para uno nuevo, al lado,
+    terminado en «_automatico». Desde ahí solo se actualiza el nuevo."""
+    destino = previo = cfg["excel_power_bi"]
+    if destino.exists() and not acumulado.es_propio(destino):
+        destino = destino.with_name(destino.stem + "_automatico" + destino.suffix)
+        if not destino.exists():
+            avisos.append(f"{previo.name} no se tocó: su historia se copió a {destino.name}. "
+                          "Desde ahora conecta el Power BI a ese archivo.")
+        else:
+            previo = destino
     try:
-        guardar(wb, destino)
+        base = acumulado.leer_base(previo) if previo.exists() else None
+        # Se refrescan los dos boletines del día y se completan los que falten.
+        ya = acumulado.claves(base)
+        bloques, columnas, faltaban = {}, [], []
+        for b in boletines_en_carpetas(cfg["carpeta"]):
+            if b.fecha == bol.fecha or b.clave not in ya:
+                cols, notas = notas_power_bi(b, avisos)
+                columnas += [c for c in cols if c not in columnas]
+                bloques[b.clave] = notas
+                if notas and b.fecha != bol.fecha:
+                    faltaban.append(f"{b.fecha:%d-%m-%Y} {b.nombre}")
+        nueva, actual, sin_dato = acumulado.unir(base, bloques, columnas,
+                                                   hasta=max(bol.fecha, ahora_bogota().date()))
+        if faltaban:
+            avisos.append("También se agregaron boletines que no estaban en el acumulado: " + ", ".join(faltaban))
+        if sin_dato and not destino.exists():
+            avisos.append("Estas columnas de tu Excel no existen en el consolidado y quedan vacías en las notas "
+                          "nuevas: " + ", ".join(sin_dato))
+        if actual and actual != bol.clave:
+            avisos.append(f"El Power BI muestra el boletín más reciente: {actual[1]} del {actual[0]:%d-%m-%Y}.")
+        datos = acumulado.a_xlsx(nueva)
+        if destino.exists():
+            respaldo = destino.parent / "respaldo" / destino.name
+            respaldo.parent.mkdir(exist_ok=True)
+            shutil.copy2(destino, respaldo)
+        guardar(datos, destino)
+    except (acumulado.ErrorAcumulado, ErrorBoletin) as exc:
+        avisos.append(f"El Excel del Power BI NO se actualizó: {exc}.")
+        return None
     except PermissionError:
         avisos.append(f"{destino.name} está abierto en Excel y NO se actualizó. "
                       "Ciérralo y corre la opción de actualizar.")
         return None
-    return destino, len(filas)
+    return {"ruta": destino, "notas": len(bloques.get(bol.clave, [])), "total": len(nueva.filas), "actual": actual}
 
 
 def escribir_txt(consolidado: Path, bol: Boletin, llamar: Optional[Callable], avisos: list) -> Optional[Path]:
@@ -553,7 +611,7 @@ def generar_salidas(cfg: dict, bol: Boletin, llamar: Optional[Callable], avisos:
     if consolidado is None:
         raise ErrorBoletin(f"No hay consolidado en {bol.carpeta}.")
     return {"consolidado": consolidado,
-            "power_bi": excel_power_bi(consolidado, cfg["excel_power_bi"], avisos),
+            "power_bi": excel_power_bi(cfg, bol, avisos),
             "txt": escribir_txt(consolidado, bol, llamar, avisos)}
 
 
@@ -608,7 +666,8 @@ def _informe(res: dict) -> None:
     if res.get("consolidado"):
         print(f"Consolidado: {res['consolidado']}")
     if res.get("power_bi"):
-        print(f"Excel del Power BI ({res['power_bi'][1]} notas): {res['power_bi'][0]}")
+        bi = res["power_bi"]
+        print(f"Excel del Power BI: {bi['notas']} notas de este boletín, {bi['total']} en total: {bi['ruta']}")
     if res.get("txt"):
         print(f"Resumen: {res['txt']}")
     if res.get("revisar"):

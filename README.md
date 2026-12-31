@@ -9,8 +9,9 @@ un xlsx corregido.
 
 - **`boletin_automatico.py`** (y `boletin.bat` para Windows): toma el xlsx
   descargado, lo limpia, lo clasifica, lo agrega al consolidado del boletín y
-  escribe el Excel del Power BI (sin Duplicadas ni No aplica), el txt y la
-  lista de casos por revisar. Sin clave de API solo limpia y deja el dossier
+  lo suma al Excel acumulado del Power BI (sin Duplicadas ni No aplica, con el
+  último boletín marcado en «Boletín actual»; `acumulado_power_bi.py`), y
+  escribe el txt y la lista de casos por revisar. Sin clave de API solo limpia y deja el dossier
   donde lo busca la skill. Instalación y uso en `AUTOMATIZACION.md`.
 - La clasificación con IA de la app sigue ahora las reglas de la skill que le
   faltaban: **No aplica / Cont relacionado**, pronunciamiento sin gestión,
